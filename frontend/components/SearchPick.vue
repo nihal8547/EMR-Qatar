@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Searchable picker. Either a local list (items) or server-side (fetcher: called with { q, group, ids } and returns the matching items).
-type Item = { id: number; name: string; sub?: string; price?: any; group?: string }
+type Item = { id: number; name: string; sub?: string; price?: any; group?: string; tag?: string }
 const props = defineProps<{ modelValue: any; items?: Item[]; fetcher?: (a: { q: string; group: string; ids?: number[] }) => Promise<Item[]>; multiple?: boolean; placeholder?: string; disabled?: boolean; groups?: string[] }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: any): void; (e: 'picked', v: Item[]): void }>()
 const q = ref(''); const group = ref(''); const remote = ref<Item[]>([]); const loading = ref(false)
@@ -36,12 +36,12 @@ defineExpose({ known })
 </script>
 <template>
   <div class="sp-box">
-    <div v-if="sel.length" class="sp-chips"><span v-for="id in sel" :key="id" class="badge blue">{{ byId(id)?.name || id }}<a v-if="!disabled" class="sp-x" @click="toggle(id)"> ✕</a></span></div>
+    <div v-if="sel.length" class="sp-chips"><span v-for="id in sel" :key="id" class="badge blue"><template v-if="byId(id)?.tag">{{ byId(id)?.tag }}: </template>{{ byId(id)?.name || id }}<a v-if="!disabled" class="sp-x" @click="toggle(id)"> ✕</a></span></div>
     <input v-model="q" :placeholder="placeholder || 'Search…'" :disabled="disabled" />
     <div v-if="groups?.length" class="sp-groups"><button class="sm" :class="{ p: !group }" @click="group = ''">All</button><button v-for="g in groups" :key="g" class="sm" :class="{ p: group === g }" @click="group = g">{{ g }}</button></div>
     <div class="sp-list">
       <div v-for="i in filtered" :key="i.id" class="sp-row" :class="{ on: sel.includes(i.id) }" @click="toggle(i.id)">
-        <span class="sp-mark">{{ sel.includes(i.id) ? '✔' : '＋' }}</span><span class="sp-name">{{ i.name }}<span v-if="i.sub" class="muted small"> · {{ i.sub }}</span></span><span v-if="i.price !== undefined && i.price !== null" class="small muted">{{ money(i.price) }}</span>
+        <span class="sp-mark">{{ sel.includes(i.id) ? '✔' : '＋' }}</span><span class="sp-name">{{ i.name }}<span v-if="i.sub" class="muted small"> · {{ i.sub }}</span></span><span v-if="i.tag" class="badge" :class="i.tag === 'Lab' ? 'blue' : 'grey'" style="font-size:10px">{{ i.tag }}</span><span v-if="i.price !== undefined && i.price !== null" class="small muted">{{ money(i.price) }}</span>
       </div>
       <div v-if="loading" class="muted small" style="padding:8px">Searching…</div><div v-else-if="!filtered.length" class="muted small" style="padding:8px">No matches</div>
     </div>
