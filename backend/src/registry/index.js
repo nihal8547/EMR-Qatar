@@ -55,6 +55,7 @@ const CUSTOM_PAGES = [
 const EXTRA_PERMISSIONS = [
   ['dashboard.view', 'View dashboard'],
   ['pricing.view', 'View price configuration'],
+  ['billing.copay_edit', 'Enter / change the patient co-pay manually (insurance)'],
   ['pricing.edit', 'Change prices (services, drugs, packages, payer lists)'],
   ['dental.chart', 'Open the dental chart'],
   ['dental.complete', 'Mark dental procedures done (posts charges)'],

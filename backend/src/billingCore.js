@@ -47,6 +47,12 @@ function computeSplit({ charges, payer_type, plan, discountPct = 0 }) {
   return { gross, discount, net, patient_share: patient, payer_share: round2(net - patient) };
 }
 
+/** Manual co-pay: the patient pays exactly this amount (never more than the bill); the payer pays the rest. */
+function withManualCopay(split, amount) {
+  const patient = Math.min(round2(Number(amount)), split.net);
+  return { ...split, patient_share: patient, payer_share: round2(split.net - patient) };
+}
+
 /** A plan with its category benefit rules. */
 async function loadPlan(client, planId) {
   if (!planId) return null;
@@ -138,7 +144,12 @@ async function createOrRefreshInvoice(client, user, visitId, opts = {}) {
   }
   if (visit.payer_type === 'Corporate' && !visit.corporate_id) throw bad('Corporate visit has no company selected');
 
-  const split = computeSplit({ charges, payer_type: visit.payer_type, plan, discountPct: pct });
+  let split = computeSplit({ charges, payer_type: visit.payer_type, plan, discountPct: pct });
+  let manualCopay = false;
+  if (visit.payer_type === 'Insurance') {
+    if (existing && existing.copay_manual) { split = withManualCopay(split, existing.patient_share); manualCopay = true; }
+    else if (!existing && visit.copay_override !== null && visit.copay_override !== undefined) { split = withManualCopay(split, visit.copay_override); manualCopay = true; }
+  }
 
   if (visit.payer_type === 'Corporate') {
     const corp = (await client.query(`SELECT * FROM "insurance"."corporate_accounts" WHERE id=$1`, [visit.corporate_id])).rows[0];
@@ -163,10 +174,11 @@ async function createOrRefreshInvoice(client, user, visitId, opts = {}) {
     const no = await db.nextCode(client, 'INV', 6);
     invoiceId = (await client.query(
       `INSERT INTO "billing"."invoices"("invoice_no","visit_id","patient_id","payer_type","payer_id","policy_id","corporate_id","invoice_date",
-         "gross","discount","net","patient_share","payer_share","paid","balance","payer_paid","status","notes","created_by","updated_by")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,CURRENT_DATE,$8,$9,$10,$11,$12,0,$11,0,'Issued',$13,$14,$14) RETURNING id`,
+         "gross","discount","net","patient_share","payer_share","paid","balance","payer_paid","status","notes","created_by","updated_by","copay_manual","copay_note")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,CURRENT_DATE,$8,$9,$10,$11,$12,0,$11,0,'Issued',$13,$14,$14,$15,$16) RETURNING id`,
       [no, visit.id, visit.patient_id, visit.payer_type, visit.policy_payer_id || null, visit.policy_id || null, visit.corporate_id || null,
-        split.gross, split.discount, split.net, split.patient_share, split.payer_share, opts.notes || null, user.id])).rows[0].id;
+        split.gross, split.discount, split.net, split.patient_share, split.payer_share, opts.notes || null, user.id,
+        manualCopay, manualCopay ? 'Co-pay entered at check-in (as shown by the payer)' : null])).rows[0].id;
   }
   await client.query(
     `UPDATE "billing"."charges" SET status='Invoiced', invoice_id=$1, updated_at=now() WHERE id = ANY($2::bigint[])`, [invoiceId, charges.map((c) => c.id)]);
@@ -183,7 +195,8 @@ async function reprice(client, invoiceId, { discountPct }) {
       WHERE c.invoice_id=$1 AND c.is_deleted=false AND c.status <> 'Cancelled'`, [invoiceId])).rows;
   let plan = null;
   if (inv.payer_type === 'Insurance' && visit.policy_plan_id) plan = await loadPlan(client, visit.policy_plan_id);
-  const split = computeSplit({ charges, payer_type: inv.payer_type, plan, discountPct });
+  let split = computeSplit({ charges, payer_type: inv.payer_type, plan, discountPct });
+  if (inv.payer_type === 'Insurance' && inv.copay_manual) split = withManualCopay(split, inv.patient_share);
   await client.query(
     `UPDATE "billing"."invoices" SET gross=$1, discount=$2, net=$3, patient_share=$4, payer_share=$5, updated_at=now() WHERE id=$6`,
     [split.gross, split.discount, split.net, split.patient_share, split.payer_share, invoiceId]);
@@ -232,4 +245,4 @@ async function payInvoice(client, user, invoiceId, { amount, method, reference }
   return { payment_id: pid, receipt_no: receipt, ...state };
 }
 
-module.exports = { assertDayOpen, settleVisit, computeSplit, loadPlan, refreshInvoice, createOrRefreshInvoice, reprice, payInvoice, corporateOutstanding };
+module.exports = { assertDayOpen, settleVisit, computeSplit, withManualCopay, loadPlan, refreshInvoice, createOrRefreshInvoice, reprice, payInvoice, corporateOutstanding };

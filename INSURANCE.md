@@ -20,7 +20,20 @@
 ## Where the money goes (example, plan 20% co-pay, deductible 0)
 Bill QAR 500 for a covered lab test: patient pays 100 at the desk, insurer owes 400. The clinic claims 400. If the insurer short-pays 40, the clinic either appeals or writes the 40 off.
 
+## Working without a payer connection (optional)
+No link to the payer's system is needed. Each payer (Insurance Companies / TPAs) has an **Eligibility check** setting:
+- **Built-in check**: the system checks policy status and dates (blocks a not-eligible visit except Emergency).
+- **Manual confirmation**: the visit starts normally, eligibility shows "Not checked", and staff confirm on the payer portal or by phone, then record *Eligible / Not eligible* with the payer's reference (Start Visit screen or Cashier Desk). Every confirmation is kept in Eligibility Checks and the audit log. Claims are held back by the claim check until eligibility is confirmed.
+- **Not required**: no check at all.
+Claim format *Manual* means you submit the claim batch on the payer portal yourself.
+
+## Manual co-pay
+The plan rules calculate the co-pay, but the payer's card or portal sometimes shows a different amount. Users with the permission *Enter / change the patient co-pay manually* can:
+- type the co-pay at **Start Visit** (optional field; the estimate and the first invoice use it), or
+- use **Set co-pay** on the invoice in the Cashier Desk (a reason is required), and **Use plan rules** to go back.
+The patient pays exactly that amount (never more than the bill) and the rest goes to the insurer's share and the claim. The amount stays when more charges are added. It cannot be changed once a claim exists, and not below what the patient already paid (refund first). Every change is audited. The patient then pays the co-pay in the normal way (cash, card) at the desk.
+
 ## What this system does and does not do
 Does: policy + plan + category rules, split at billing, pre-auth tracking, claim check, batches, decisions, remittance posting, rejection worklist, ageing, filing deadlines, annual-limit watch, one overview page for the insurance clerk.
 
-Does not (yet): talk to payer portals or e-claim systems directly (eligibility is a built-in check of status and dates; submission produces a batch you upload or enter on the payer's portal), adjudicate line by line (a claim is accepted, partly paid or rejected as a whole), or track a deductible across several visits in a year (it applies per visit). Check each payer's own rules and the current Qatar regulations before go-live; they differ by payer and change.
+Does not (yet): talk to payer portals or e-claim systems directly (eligibility is built-in or confirmed by hand; submission produces a batch you upload or enter on the payer's portal), adjudicate line by line (a claim is accepted, partly paid or rejected as a whole), or track a deductible across several visits in a year (it applies per visit). Check each payer's own rules and the current Qatar regulations before go-live; they differ by payer and change.

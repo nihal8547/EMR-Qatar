@@ -2,7 +2,8 @@
 /** Insurance overview: what to chase today (unclaimed bills, filing deadlines, payer dues, rejections, pre-auths, policies). */
 const express = require('express');
 const db = require('../db');
-const { wrap, need, today } = require('../lib');
+const { wrap, need, today, bad, conflict, notFound, forbidden, audit, round2, can } = require('../lib');
+const billing = require('../billingCore');
 const router = express.Router();
 
 router.get('/insurance/overview', need('claims.work'), wrap(async (req, res) => {
@@ -67,6 +68,63 @@ router.get('/insurance/overview', need('claims.work'), wrap(async (req, res) => 
     policies_expiring: { count: expiring.length, rows: expiring.slice(0, 15) },
     near_annual_limit: nearLimit,
   });
+}));
+
+/** Staff confirm eligibility with the payer themselves (portal / phone). No connection to the payer is needed. */
+router.post('/visits/:id/eligibility', wrap(async (req, res) => {
+  if (!['visits.start', 'visits.manage', 'billing.cashier', 'claims.work'].some((p) => can(req, p))) throw forbidden('You cannot record eligibility');
+  const id = Number(req.params.id); const b = req.body || {};
+  if (!Number.isSafeInteger(id)) throw notFound('Visit not found');
+  if (!['Eligible', 'Not eligible'].includes(b.status)) throw bad('Choose Eligible or Not eligible');
+  const ref = String(b.reference || '').trim().slice(0, 80); const note = String(b.note || '').trim().slice(0, 300);
+  if (!ref && !note) throw bad('Enter the payer reference (approval / call reference) or a note');
+  const out = await db.tx(async (client) => {
+    const v = (await client.query(`SELECT id, payer_type, policy_id, status FROM "scheduling"."visits" WHERE id=$1 AND is_deleted=false FOR UPDATE`, [id])).rows[0];
+    if (!v) throw notFound('Visit not found');
+    if (v.payer_type !== 'Insurance') throw conflict('This visit is not an insurance visit');
+    if (v.status === 'Cancelled') throw conflict('This visit is cancelled');
+    await client.query(`UPDATE "scheduling"."visits" SET eligibility_status=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, b.status, req.user.id]);
+    await client.query(
+      `INSERT INTO "insurance"."eligibility_checks"("visit_id","policy_id","status","response","checked_by","checked_at","created_by","updated_by") VALUES ($1,$2,$3,$4,$5,now(),$5,$5)`,
+      [id, v.policy_id, b.status, `Confirmed manually${ref ? ` (ref ${ref})` : ''}${note ? `: ${note}` : ''}`, req.user.id]);
+    await audit(client, req.user, 'ELIGIBILITY_MANUAL', 'visits', id, { status: b.status, reference: ref, note }, req.ip);
+    return { eligibility: b.status };
+  });
+  res.json(out);
+}));
+
+/** Enter the patient's co-pay by hand (e.g. the amount shown on the payer portal). amount = null goes back to the plan rules. */
+router.post('/billing/invoices/:id/copay', need('billing.copay_edit'), wrap(async (req, res) => {
+  const id = Number(req.params.id); const b = req.body || {};
+  if (!Number.isSafeInteger(id)) throw notFound('Invoice not found');
+  const reset = b.amount === null || b.amount === '';
+  const reason = String(b.reason || '').trim().slice(0, 200);
+  if (!reset && !reason) throw bad('Enter the reason (for example: co-pay as shown on the payer portal)');
+  let amount = null;
+  if (!reset) { amount = Number(b.amount); if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) throw bad('Enter a valid co-pay amount'); amount = round2(amount); }
+  const out = await db.tx(async (client) => {
+    const inv = (await client.query(`SELECT * FROM "billing"."invoices" WHERE id=$1 AND is_deleted=false FOR UPDATE`, [id])).rows[0];
+    if (!inv) throw notFound('Invoice not found');
+    if (inv.payer_type !== 'Insurance') throw conflict('Only insurance invoices have a co-pay');
+    if (inv.status === 'Cancelled') throw conflict('This invoice is cancelled');
+    if ((await client.query(`SELECT 1 FROM "insurance"."claims" WHERE invoice_id=$1 AND status <> 'Rejected' AND is_deleted=false LIMIT 1`, [id])).rows.length) throw conflict('A claim already exists for this invoice. Change the co-pay before the claim is made, or reject the claim first.');
+    const old = { patient_share: Number(inv.patient_share), manual: inv.copay_manual };
+    const pct = Number(inv.gross) > 0 ? (Number(inv.discount) / Number(inv.gross)) * 100 : 0;
+    if (reset) {
+      await client.query(`UPDATE "billing"."invoices" SET copay_manual=false, copay_note=NULL WHERE id=$1`, [id]);
+      await billing.reprice(client, id, { discountPct: pct });
+    } else {
+      const patient = Math.min(amount, Number(inv.net));
+      if (Number(inv.paid) - patient > 0.005) throw conflict(`The patient has already paid ${Number(inv.paid).toFixed(2)}, which is more than this co-pay. Refund the difference first.`);
+      await client.query(`UPDATE "billing"."invoices" SET patient_share=$2, payer_share=$3, copay_manual=true, copay_note=$4, updated_at=now(), updated_by=$5 WHERE id=$1`,
+        [id, patient, round2(Number(inv.net) - patient), reason, req.user.id]);
+      await billing.refreshInvoice(client, id);
+    }
+    const after = (await client.query(`SELECT patient_share, payer_share, paid, balance, status, copay_manual FROM "billing"."invoices" WHERE id=$1`, [id])).rows[0];
+    await audit(client, req.user, 'COPAY_MANUAL', 'invoices', id, { from: old, to: reset ? 'plan rules' : amount, reason }, req.ip);
+    return after;
+  });
+  res.json(out);
 }));
 
 module.exports = router;

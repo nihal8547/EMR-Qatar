@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ perm: 'visits.start' })
 const { api } = useApi(); const { err, ok } = useUi()
-const f = reactive<any>({ patient_id: null, doctor_id: null, visit_type: 'OPD', payer_type: 'Cash', policy_id: null, corporate_id: null, appointment_id: null, complaint: '' })
+const f = reactive<any>({ patient_id: null, doctor_id: null, visit_type: 'OPD', payer_type: 'Cash', policy_id: null, corporate_id: null, appointment_id: null, complaint: '', copay_amount: '' as any })
 const policies = ref<any[]>([])
 const appts = ref<any[]>([])
 const result = ref<any>(null)
@@ -35,10 +35,16 @@ watch(() => f.patient_id, async (id) => {
 watch(() => f.payer_type, () => { if (f.payer_type === 'Insurance' && policies.value.length === 1) f.policy_id = policies.value[0].id })
 function fromAppt(a: any) { f.patient_id = a.patient_id; f.doctor_id = a.doctor_id; f.appointment_id = a.id; f.complaint = a.reason || f.complaint }
 
+const elig = reactive({ reference: '', note: '' })
+async function confirmElig(status: string) {
+  busy.value = true
+  try { const r: any = await api(`/visits/${result.value.id}/eligibility`, { method: 'POST', body: { status, reference: elig.reference, note: elig.note } }); result.value.eligibility = r.eligibility; elig.reference = ''; elig.note = ''; ok(`Recorded: ${status}`) }
+  catch (e) { err(e) } finally { busy.value = false }
+}
 async function start(allow = false) {
   busy.value = true; dupAsk.value = false
   try {
-    result.value = await api('/visits/start', { method: 'POST', body: { ...f, allow_duplicate: allow, discount: disc.on && Number(disc.value) > 0 ? { type: disc.type, value: Number(disc.value), reason: disc.reason } : undefined } })
+    result.value = await api('/visits/start', { method: 'POST', body: { ...f, copay_amount: f.payer_type === 'Insurance' && f.copay_amount !== '' ? Number(f.copay_amount) : undefined, allow_duplicate: allow, discount: disc.on && Number(disc.value) > 0 ? { type: disc.type, value: Number(disc.value), reason: disc.reason } : undefined } })
     ok(`Visit ${result.value.visit_no} started`); loadAppts()
     if (payNow.atStart && can('billing.cashier')) await collectNow()
   } catch (e: any) {
@@ -59,11 +65,11 @@ async function loadEstimate() {
   if (!f.doctor_id) { est.value = null; return }
   const my = ++seq; estBusy.value = true
   try {
-    const r = await api('/visits/price-preview', { query: { doctor_id: f.doctor_id, visit_type: f.visit_type, payer_type: f.payer_type, policy_id: f.policy_id || undefined, corporate_id: f.corporate_id || undefined, ...discQuery() } })
+    const r = await api('/visits/price-preview', { query: { doctor_id: f.doctor_id, visit_type: f.visit_type, payer_type: f.payer_type, policy_id: f.policy_id || undefined, corporate_id: f.corporate_id || undefined, copay_amount: f.payer_type === 'Insurance' && f.copay_amount !== '' ? f.copay_amount : undefined, ...discQuery() } })
     if (my === seq) est.value = r
   } catch (e) { if (my === seq) { est.value = null; err(e) } } finally { if (my === seq) estBusy.value = false }
 }
-watch(() => [f.doctor_id, f.visit_type, f.payer_type, f.policy_id, f.corporate_id, disc.on, disc.type, disc.value], () => { clearTimeout(et); et = setTimeout(loadEstimate, 250) })
+watch(() => [f.doctor_id, f.visit_type, f.payer_type, f.policy_id, f.corporate_id, f.copay_amount, disc.on, disc.type, disc.value], () => { clearTimeout(et); et = setTimeout(loadEstimate, 250) })
 watch(() => disc.preset, (v) => { if (v) disc.reason = v === 'Other' ? '' : v })
 const discValid = computed(() => !disc.on || (Number(disc.value) > 0 && String(disc.reason).trim().length >= 3 && (disc.type !== 'percent' || Number(disc.value) <= 100)))
 const authMsg = computed(() => {
@@ -83,7 +89,10 @@ async function decide(v: any, approve: boolean) { try { await api(`/visits/${v.i
     <h1>Start Visit (Check-in)</h1>
     <div v-if="result" class="card">
       <div class="alert ok"><b>Visit {{ result.visit_no }}</b> started. Token <b style="font-size:20px">#{{ result.token_no }}</b><span v-if="result.doctor_name"> with <b>{{ result.doctor_name }}</b></span>. The doctor sees this token in the consultation queue.</div>
-      <p v-if="f.payer_type === 'Insurance'">Eligibility: <span class="badge" :class="badgeClass(result.eligibility)">{{ result.eligibility }}</span> <span class="muted small">(simulated check against the policy dates and status)</span></p>
+      <p v-if="f.payer_type === 'Insurance'">Eligibility: <span class="badge" :class="badgeClass(result.eligibility)">{{ result.eligibility }}</span> <span class="muted small" v-if="result.eligibility !== 'Not checked' && result.eligibility !== 'Not required'">(built-in check of policy dates and status)</span><span class="muted small" v-else-if="result.eligibility === 'Not required'">(this payer needs no check)</span></p>
+      <div v-if="f.payer_type === 'Insurance' && result.eligibility === 'Not checked'" class="card" style="background:#fffbea"><b>Confirm eligibility with the payer</b> <span class="muted small">(payer portal or phone; no system connection needed)</span>
+        <div class="bar" style="margin-top:6px"><input v-model="elig.reference" placeholder="Payer reference / approval no." style="max-width:240px" /><input v-model="elig.note" placeholder="Note (optional)" style="max-width:260px" />
+          <button class="p sm" :disabled="busy" @click="confirmElig('Eligible')">✔ Eligible</button><button class="sm danger" :disabled="busy" @click="confirmElig('Not eligible')">✕ Not eligible</button></div></div>
       <p v-if="result.discount_status">Discount: <span class="badge" :class="badgeClass(result.discount_status === 'Applied' ? 'approved' : 'pending')">{{ result.discount_status }}</span></p>
       <div v-for="w in result.warnings" :key="w" class="alert warn">{{ w }}</div>
       <div v-if="can('billing.cashier')" class="card" style="background:#fafbfc"><h3 style="margin-top:0">Payment</h3>
@@ -127,6 +136,9 @@ async function decide(v: any, approve: boolean) { try { await api(`/visits/${v.i
           <div v-if="f.payer_type === 'Insurance'" class="field"><label class="f">Insurance policy <span class="req">*</span></label>
             <select v-model="f.policy_id"><option :value="null">— select —</option><option v-for="p in policies" :key="p.id" :value="p.id">{{ p.payer_id__label }} · {{ p.policy_no }} · {{ p.status }} (to {{ fdate(p.valid_to) }})</option></select>
             <div v-if="f.patient_id && !policies.length" class="small muted">No policy on file. Add one under Insurance → Policy Members.</div></div>
+          <div v-if="f.payer_type === 'Insurance' && can('billing.copay_edit')" class="field"><label class="f">Co-pay to collect (QAR) <span class="muted small">optional</span></label>
+            <input v-model="f.copay_amount" type="number" min="0" step="0.01" placeholder="Blank = calculate from the plan" />
+            <div class="small muted">Enter the co-pay shown on the payer portal / card if it differs from the plan rules.</div></div>
           <div v-if="f.payer_type === 'Corporate'" class="field"><label class="f">Corporate account <span class="req">*</span></label><LookupSelect v-model="f.corporate_id" resource="corporate_accounts" /></div>
           <div class="field wide"><label class="f">Complaint / reason</label><textarea v-model="f.complaint"></textarea></div>
         </div>

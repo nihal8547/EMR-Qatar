@@ -3,7 +3,7 @@
 const express = require('express');
 const db = require('../db');
 const crud = require('../crud');
-const { allergyMatches, wrap, bad, forbidden, notFound, conflict, need, can, audit, today, getVisit, addCharge, cancelCharges, nextToken } = require('../lib');
+const { round2, allergyMatches, wrap, bad, forbidden, notFound, conflict, need, can, audit, today, getVisit, addCharge, cancelCharges, nextToken } = require('../lib');
 
 const vp = require('../visitPricing');
 
@@ -41,20 +41,15 @@ router.post('/visits/start', need('visits.start'), wrap(async (req, res) => {
     if (dup && !b.allow_duplicate) throw conflict(`Patient already has open visit ${dup.visit_no} with this doctor today`);
 
     let eligibility = 'Not checked';
-    let eligibilityMsg = null;
+    let eligRecord = null;
     let policy = null;
     if (payer_type === 'Insurance') {
       policy = (await client.query(`SELECT * FROM "insurance"."policy_members" WHERE id=$1 AND patient_id=$2 AND is_deleted=false`, [b.policy_id, patient.id])).rows[0];
       if (!policy) throw bad('Select one of the patient\'s insurance policies');
-      const t = today();
-      if (policy.status !== 'Active') eligibilityMsg = `Policy status is ${policy.status}`;
-      else if (policy.valid_from && policy.valid_from > t) eligibilityMsg = `Policy starts on ${policy.valid_from}`;
-      else if (policy.valid_to < t) eligibilityMsg = `Policy expired on ${policy.valid_to}`;
-      eligibility = eligibilityMsg ? 'Not eligible' : 'Eligible';
-      if (eligibility === 'Not eligible' && visit_type !== 'Emergency') {
-        throw conflict(`Not eligible: ${eligibilityMsg}. Register as Cash, or choose another policy.`);
-      }
-      if (eligibility === 'Not eligible') warnings.push(`Emergency visit proceeds although insurance is not valid (${eligibilityMsg}). Billing will treat the payer share carefully.`);
+      const el = await require('../eligibility').decide(client, policy, visit_type);
+      if (el.block) throw conflict(`${el.block} Register as Cash, or choose another policy.`);
+      eligibility = el.status; eligRecord = el.record;
+      if (el.warn) warnings.push(el.warn);
     }
     if (payer_type === 'Corporate') {
       const c = (await client.query(`SELECT * FROM "insurance"."corporate_accounts" WHERE id=$1 AND is_deleted=false AND active`, [b.corporate_id])).rows[0];
@@ -73,22 +68,30 @@ router.post('/visits/start', need('visits.start'), wrap(async (req, res) => {
       if (discStatus === 'Pending approval') warnings.push(`Discount of ${discount.type === 'percent' ? discount.value + '%' : 'QAR ' + discount.value} is above your limit and waits for manager approval. Until then the bill is at full price.`);
     }
 
+    let copayOverride = null;
+    if (payer_type === 'Insurance' && b.copay_amount !== undefined && b.copay_amount !== null && b.copay_amount !== '') {
+      if (!req.user.perms.has('billing.copay_edit')) throw forbidden('You cannot enter the co-pay manually');
+      copayOverride = Number(b.copay_amount);
+      if (!Number.isFinite(copayOverride) || copayOverride < 0 || copayOverride > 1000000) throw bad('Enter a valid co-pay amount');
+      copayOverride = round2(copayOverride);
+    }
     const tok = await nextToken(client, doctor.id, null);
     const visit_no = await db.nextCode(client, 'VIS', 6);
     const vid = (await client.query(
       `INSERT INTO "scheduling"."visits"("visit_no","patient_id","doctor_id","department_id","visit_date","visit_type","status","payer_type","policy_id","corporate_id",
-         "eligibility_status","token_no","complaint","appointment_id","discount_type","discount_value","discount_reason","discount_status","discount_by","created_by","updated_by")
-       VALUES ($1,$2,$3,$4,CURRENT_DATE,$5,'Registered',$6,$7,$8,$9,$10,$11,$12,$14,$15,$16,$17,$18,$13,$13) RETURNING id`,
+         "eligibility_status","token_no","complaint","appointment_id","discount_type","discount_value","discount_reason","discount_status","discount_by","copay_override","created_by","updated_by")
+       VALUES ($1,$2,$3,$4,CURRENT_DATE,$5,'Registered',$6,$7,$8,$9,$10,$11,$12,$14,$15,$16,$17,$18,$19,$13,$13) RETURNING id`,
       [visit_no, patient.id, doctor.id, department_id, visit_type, payer_type, payer_type === 'Insurance' ? policy.id : null,
         payer_type === 'Corporate' ? b.corporate_id : null, eligibility, tok, b.complaint || null, b.appointment_id || null, req.user.id,
-        discount ? discount.type : null, discount ? discount.value : null, discount ? discount.reason : null, discStatus, discount ? req.user.id : null])).rows[0].id;
+        discount ? discount.type : null, discount ? discount.value : null, discount ? discount.reason : null, discStatus, discount ? req.user.id : null, copayOverride])).rows[0].id;
 
-    if (payer_type === 'Insurance') {
+    if (payer_type === 'Insurance' && eligRecord) {
       await client.query(
         `INSERT INTO "insurance"."eligibility_checks"("visit_id","policy_id","status","response","checked_by","checked_at","created_by","updated_by")
          VALUES ($1,$2,$3,$4,$5,now(),$5,$5)`,
-        [vid, policy.id, eligibility, eligibilityMsg || 'Policy active and within validity dates (simulated check)', req.user.id]);
+        [vid, policy.id, eligRecord.status, eligRecord.response, req.user.id]);
     }
+    if (payer_type === 'Insurance' && copayOverride !== null) await audit(client, req.user, 'COPAY_PRESET', 'visits', vid, { amount: copayOverride }, req.ip);
     if (b.appointment_id) {
       await client.query(`UPDATE "scheduling"."appointments" SET status='Arrived', updated_at=now() WHERE id=$1 AND patient_id=$2`, [b.appointment_id, patient.id]);
     }
@@ -139,6 +142,10 @@ router.get('/visits/price-preview', need('visits.start'), wrap(async (req, res) 
   const corporate = payer_type === 'Corporate' && q.corporate_id ? (await db.query(`SELECT id, name, discount_pct FROM "insurance"."corporate_accounts" WHERE id=$1 AND is_deleted=false`, [Number(q.corporate_id) || 0])).rows[0] : null;
   const discount = vp.parseDiscount({ type: q.discount_type, value: q.discount_value });
   const est = await vp.estimate(db, req.user, { doctor, visit_type: ['OPD', 'Emergency', 'Follow-up', 'Tele'].includes(q.visit_type) ? q.visit_type : 'OPD', payer_type, policy, corporate, discount });
+  if (payer_type === 'Insurance' && policy && q.copay_amount !== undefined && q.copay_amount !== '' && req.user.perms.has('billing.copay_edit') && Number(q.copay_amount) >= 0) {
+    const pc = Math.min(Number(q.copay_amount), est.net);
+    est.patient_share = round2(pc); est.payer_share = round2(est.net - pc); est.warnings = [...(est.warnings || []), 'Co-pay entered manually.'];
+  }
   if (payer_type === 'Insurance' && !policy) est.warnings = [...(est.warnings || []), 'Select the insurance policy to see the insurer / patient split.'];
   res.json({ ...est, my_limit: req.user.discount_limit, can_discount: req.user.perms.has('billing.discount') || req.user.perms.has('billing.approve_discount') });
 }));

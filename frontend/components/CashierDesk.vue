@@ -19,6 +19,23 @@ async function addPackage() {
   if (r) { pkgId.value = ''; await Promise.all([loadVisit(), loadList()]) }
 }
 watch(sel, (v) => { if (v) loadPkgs() }, { immediate: true })
+async function editCopay(reset = false) {
+  const inv0 = d.value?.invoice?.invoice; if (!inv0) return
+  let amount: any = null; let reason = ''
+  if (!reset) {
+    const a = prompt(`Co-pay the patient pays (QAR).\nPlan rules gave ${money(inv0.patient_share)}.`, String(inv0.patient_share)); if (a === null) return
+    amount = Number(a); if (!Number.isFinite(amount) || amount < 0) return err('Enter a valid amount')
+    reason = prompt('Reason (e.g. co-pay as shown on the payer portal):', '') || ''; if (!reason.trim()) return err('A reason is needed')
+  }
+  const r: any = await run(() => api(`/billing/invoices/${inv0.id}/copay`, { method: 'POST', body: { amount, reason } }), reset ? 'Co-pay back to plan rules' : 'Co-pay updated')
+  if (r) await Promise.all([loadVisit(), loadList()])
+}
+async function confirmElig(status: string) {
+  const reference = prompt(`Payer reference / approval no. for "${status}" (portal or phone):`, ''); if (reference === null) return
+  if (!reference.trim()) return err('Enter the payer reference or a note')
+  const r: any = await run(() => api(`/visits/${sel.value}/eligibility`, { method: 'POST', body: { status, reference } }), `Recorded: ${status}`)
+  if (r) await loadVisit()
+}
 async function removeItem(c: any) {
   const reason = prompt(`Remove "${c.description}" from this bill?\nThe ${c.source === 'Manual' ? 'charge' : 'test / order'} is cancelled too, if not started.\n\nReason (e.g. patient declined):`); if (!reason) return
   const r: any = await run(() => api(`/billing/charges/${c.id}/remove`, { method: 'POST', body: { reason } }), 'Item removed')
@@ -116,7 +133,8 @@ async function closeSession() {
       <div v-if="d">
         <div class="card"><div class="bar" style="margin:0"><div><h2 style="margin:0">{{ d.patient.full_name }}</h2><span class="muted small">{{ d.patient.mrn }} · {{ d.visit.visit_no }} · {{ d.visit.payer_type }}</span></div><div class="sp"></div>
           <span v-if="d.deposit_balance > 0" class="badge blue">Deposit {{ money(d.deposit_balance) }}</span><WhatsAppBtn v-if="d.invoice?.invoice" type="bill" :payload="{ visit_id: d.visit.id }" label="📲 Send bill" /><span class="badge" :class="badgeClass(d.visit.status)">{{ d.visit.status }}</span></div>
-          <div v-if="d.visit.payer_type === 'Insurance' && d.visit.eligibility_status !== 'Eligible'" class="alert warn" style="margin-top:8px">Eligibility: {{ d.visit.eligibility_status }}</div>
+          <div v-if="d.visit.payer_type === 'Insurance' && !['Eligible', 'Not required'].includes(d.visit.eligibility_status)" class="alert warn" style="margin-top:8px">Eligibility: {{ d.visit.eligibility_status }}
+            <template v-if="d.visit.eligibility_status === 'Not checked' || d.visit.eligibility_status === 'Not eligible'"> · confirmed with the payer? <button class="sm" :disabled="busy" @click="confirmElig('Eligible')">Record: eligible</button> <button v-if="d.visit.eligibility_status === 'Not checked'" class="sm" :disabled="busy" @click="confirmElig('Not eligible')">Not eligible</button></template></div>
           <div v-for="p in d.preauths" :key="p.auth_no" class="small">Pre-auth {{ p.auth_no }} · {{ p.name }} · <span class="badge" :class="badgeClass(p.status)">{{ p.status }}</span></div></div>
         <div v-if="d.checkin_discount" class="alert" :class="d.checkin_discount.status === 'Applied' ? 'ok' : 'warn'">
           Check-in discount: <b>{{ d.checkin_discount.type === 'percent' ? d.checkin_discount.value + '%' : 'QAR ' + d.checkin_discount.value }}</b> — {{ d.checkin_discount.reason }}
@@ -146,6 +164,8 @@ async function closeSession() {
           <div v-if="items.length" class="bill-foot">
             <div class="bill-ctl">
               <div class="bar" style="margin:0"><label class="small muted">Discount %</label><input type="number" min="0" max="100" step="any" v-model.number="disc" style="width:90px" @input="discTouched = true" :disabled="!can('billing.discount') && !can('billing.approve_discount')" /><span v-if="!can('billing.discount') && !can('billing.approve_discount')" class="small muted">no discount rights</span></div>
+              <div v-if="inv && inv.payer_type === 'Insurance' && inv.status !== 'Cancelled' && can('billing.copay_edit')" class="bar no-print" style="margin:4px 0"><span class="small muted">Co-pay {{ money(inv.patient_share) }} <span v-if="inv.copay_manual" class="badge amber">entered manually</span></span>
+                <button class="sm" :disabled="busy" @click="editCopay(false)">✎ Set co-pay</button><button v-if="inv.copay_manual" class="sm" :disabled="busy" @click="editCopay(true)">↺ Use plan rules</button></div>
               <div class="act-row"><button class="p" :disabled="busy || (!d.pending.length && !inv)" @click="makeInvoice">{{ inv ? 'Add new charges / refresh invoice' : 'Create invoice' }}</button></div>
               <div v-if="d.pending.length || (inv && inv.status !== 'Cancelled')" class="cancel-zone no-print"><div class="t">Cancel options</div>
                 <div class="act-row" style="margin-top:0">

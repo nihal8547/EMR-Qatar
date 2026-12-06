@@ -61,19 +61,15 @@ router.post('/visits/:id/change-payer', guard, wrap(async (req, res) => {
     }
     const payer = b.payer_type;
     if (!['Cash', 'Insurance', 'Corporate'].includes(payer)) throw bad('Invalid payer type');
-    let policyId = null; let corpId = null; let elig = 'Not checked'; let eligMsg = null;
+    let policyId = null; let corpId = null; let elig = 'Not checked';
     if (payer === 'Insurance') {
       const pol = (await client.query(`SELECT * FROM "insurance"."policy_members" WHERE id=$1 AND patient_id=$2 AND is_deleted=false`, [b.policy_id, v.patient_id])).rows[0];
       if (!pol) throw bad("Select one of the patient's insurance policies");
-      const t = today();
-      if (pol.status !== 'Active') eligMsg = `Policy status is ${pol.status}`;
-      else if (pol.valid_from && pol.valid_from > t) eligMsg = `Policy starts on ${pol.valid_from}`;
-      else if (pol.valid_to < t) eligMsg = `Policy expired on ${pol.valid_to}`;
-      elig = eligMsg ? 'Not eligible' : 'Eligible';
-      if (elig === 'Not eligible' && v.visit_type !== 'Emergency') throw conflict(`Not eligible: ${eligMsg}. Keep the visit as Cash, or choose another policy.`);
-      policyId = pol.id;
-      await client.query(`INSERT INTO "insurance"."eligibility_checks"("visit_id","policy_id","status","response","checked_by","checked_at","created_by","updated_by") VALUES ($1,$2,$3,$4,$5,now(),$5,$5)`,
-        [v.id, pol.id, elig, eligMsg || 'Policy active and within validity dates (simulated check)', req.user.id]);
+      const el = await require('../eligibility').decide(client, pol, v.visit_type);
+      if (el.block) throw conflict(`${el.block} Keep the visit as Cash, or choose another policy.`);
+      elig = el.status; policyId = pol.id;
+      if (el.record) await client.query(`INSERT INTO "insurance"."eligibility_checks"("visit_id","policy_id","status","response","checked_by","checked_at","created_by","updated_by") VALUES ($1,$2,$3,$4,$5,now(),$5,$5)`,
+        [v.id, pol.id, el.record.status, el.record.response, req.user.id]);
     } else if (payer === 'Corporate') {
       const c = (await client.query(`SELECT id FROM "insurance"."corporate_accounts" WHERE id=$1 AND is_deleted=false AND active`, [b.corporate_id])).rows[0];
       if (!c) throw bad('Select an active corporate account');

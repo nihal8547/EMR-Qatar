@@ -103,6 +103,8 @@ module.exports = (R) => {
     'paid:money:Patient paid:ro,list',
     'balance:money:Patient balance:ro,list',
     'payer_paid:money:Payer paid / written off:ro',
+    'copay_manual:bool:Co-pay entered manually:ro,def=false',
+    'copay_note:text:Co-pay note:ro',
     'status:select=Draft/Issued/Partially Paid/Paid/Cancelled:Status:ro,list,filter,def=Draft',
     'notes:text',
   ], {
@@ -225,9 +227,10 @@ module.exports = (R) => {
     'email:email::list',
     'credit_days:int:Credit days (payer pays within):list,def=60',
     'filing_days:int:Claim filing deadline (days from visit):list,def=60',
+    'eligibility_mode:select=Built-in check/Manual confirmation/Not required:Eligibility check:list,def=Built-in check',
     'claim_format:select=FHIR/Portal/File upload/Manual:Claim format:list,def=Manual',
     'active:bool:Active:list,def=true',
-  ], { schema: 'insurance' });
+  ], { schema: 'insurance', help: 'Connecting to a payer system is optional. Eligibility check: Built-in = the system checks policy status and dates; Manual confirmation = staff confirm on the payer portal or by phone and record it; Not required = no check. Claim format Manual = you enter or upload claims on the payer portal yourself.' });
 
   R('plans', 'insurance', 'Insurance Plans', [
     'payer_id:ref=payers:Payer:req,list,filter',
