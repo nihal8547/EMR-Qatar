@@ -507,13 +507,17 @@ async function safetyChecks(client, patientId, drugs, visitId) {
       WHERE r.patient_id=$1 AND r.status IN ('Pending','Partially Dispensed') AND r.is_deleted=false AND i.is_deleted=false`, [patientId])).rows.map((r) => r.drug_id);
   const all = [...new Set([...drugs.map((d) => d.id), ...existing])];
   if (all.length > 1) {
+    // interactions are defined per generic medicine and apply to every strength / brand of it, so match on the generic name
+    const gen = (await client.query(`SELECT id, lower(generic_name) AS g FROM "pharmacy"."drugs" WHERE id = ANY($1::bigint[])`, [all])).rows;
+    const names = [...new Set(gen.map((r) => r.g))];
+    const newNames = new Set(drugs.map((d) => String(d.generic_name).toLowerCase()));
     const ix = (await client.query(
-      `SELECT di.severity, di.note, a.generic_name AS a_name, b.generic_name AS b_name, di.drug_a_id, di.drug_b_id
+      `SELECT DISTINCT ON (lower(a.generic_name), lower(b.generic_name)) di.severity, di.note, a.generic_name AS a_name, b.generic_name AS b_name
          FROM "pharmacy"."drug_interactions" di JOIN "pharmacy"."drugs" a ON a.id=di.drug_a_id JOIN "pharmacy"."drugs" b ON b.id=di.drug_b_id
-        WHERE di.is_deleted=false AND di.drug_a_id = ANY($1::bigint[]) AND di.drug_b_id = ANY($1::bigint[])`, [all])).rows;
-    const newIds = new Set(drugs.map((d) => d.id));
+        WHERE di.is_deleted=false AND lower(a.generic_name) = ANY($1::text[]) AND lower(b.generic_name) = ANY($1::text[])
+        ORDER BY lower(a.generic_name), lower(b.generic_name), CASE di.severity WHEN 'Contraindicated' THEN 0 WHEN 'Major' THEN 1 WHEN 'Moderate' THEN 2 ELSE 3 END`, [names])).rows;
     for (const i of ix) {
-      if (!newIds.has(i.drug_a_id) && !newIds.has(i.drug_b_id)) continue;
+      if (!newNames.has(String(i.a_name).toLowerCase()) && !newNames.has(String(i.b_name).toLowerCase())) continue;
       if (i.severity === 'Contraindicated') blocked = true;
       warnings.push({ level: i.severity === 'Contraindicated' ? 'blocked' : i.severity === 'Major' ? 'critical' : 'warning', text: `${i.a_name} + ${i.b_name}: ${i.severity}${i.note ? ' - ' + i.note : ''}` });
     }

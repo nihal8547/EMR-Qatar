@@ -84,4 +84,18 @@ Access: 14 roles, permissions per resource (view/create/edit/delete) plus specia
 8. Security details: `SECURITY_REPORT.md`. Tests (also run by GitHub Actions on every push): `npm test`, `node test/security.js`, `node test/auth.js`, `node test/scope.js`, `node test/notify.js`, `node test/paediatrics.js`, `node test/doctor_fees.js`, `node test/tokens.js`.
 
 ## Default Qatar catalogue
-`npm run db:catalog` (also automatic on first start; `CATALOG=false` skips it) loads ~330 pharmacy items (brand names common in Qatar, controlled/narcotic flagged), ~120 lab tests with reference and critical ranges, ~50 X-ray / ultrasound / CT / MRI / mammogram / DEXA studies, ~80 consultations, procedures, vaccines and dental treatments, and ~400 common ICD-10 diagnoses. It never overwrites existing rows, so it is safe to re-run. Prices are indicative QAR defaults: review them in *Service Master* and *Drug Master* before go-live, and load the MOPH ICD-10-CM set for insurance claims. Source lists are in `backend/src/catalog/`.
+Loaded automatically on first start (and by `npm run db:catalog`, safe to run any time on a live system: existing rows are skipped, nothing is overwritten or duplicated; if you deleted a default item it comes back, so run it only when you want new defaults):
+
+| Area | What is included |
+|---|---|
+| Pharmacy | ~450 medicines with Qatar brands, strengths, indicative prices; controlled / narcotic flags |
+| Drug safety | ~185 interaction pairs (minor / moderate / major / contraindicated). Matched by generic name, so it covers every strength and brand; contraindicated pairs block the prescription |
+| Laboratory | ~195 tests with units, reference and critical ranges, TAT, price; 22 test panels (LFT, RFT, lipid, antenatal, premarital, residency medical, ...) |
+| Radiology | ~100 X-ray / ultrasound / CT / MRI / mammography / DEXA studies |
+| Procedures | ~120 procedures, consultations (all specialities), dental treatments, certificates |
+| Packages | Premarital, residency medical, health checks, antenatal, diabetic, cardiac, women's, child wellness |
+| Diagnoses | ICD-10 codes for primary care (about 430) |
+| Vaccines | Qatar MoPH routine schedule + optional vaccines |
+| Masters | 140 nationalities (English / Arabic), 58 specialities, 32 departments, 21 insurers / TPAs with starter plans, 31 claim rejection codes, chart of accounts, consent / WhatsApp / SMS templates (English, Arabic, Malayalam) |
+
+Prices, insurer details and plan terms are **indicative starting points**: review them in Billing > Service Master, Pharmacy > Drug Master and Insurance before go-live. Test: `node test/catalogue.js`.

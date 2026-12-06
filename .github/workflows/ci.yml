@@ -38,7 +38,7 @@ jobs:
           npm run db:reset:demo
           (node src/server.js > /tmp/api.log 2>&1 &)
           for i in $(seq 1 30); do curl -sf localhost:4000/api/ready && break; sleep 1; done
-          for t in auth scope notify paediatrics doctor_fees tokens audit_api; do node test/$t.js; done
+          for t in auth scope notify paediatrics doctor_fees tokens catalogue audit_api; do node test/$t.js; done
       - if: failure()
         run: tail -50 /tmp/api.log
   frontend:

@@ -333,8 +333,8 @@ const section = (t) => console.log(`\n== ${t}`);
   ok('new bills use the new consultation price', JSON.stringify((await call(tk.cashier, 'GET', `/billing/visit/${newV.data.id}`)).data.pending).includes('"unit_price":100'));
 
   section('Registration with insurance, check-in price and discount');
-  const payerRow = (await call(tk.reception, 'GET', '/r/payers?limit=5')).data.rows[0];
-  const planRow = (await call(tk.reception, 'GET', '/r/plans?limit=5')).data.rows.find((x) => x.payer_id === payerRow.id);
+  const planRow = (await call(tk.reception, 'GET', '/r/plans?limit=5')).data.rows[0];
+  const payerRow = (await call(tk.reception, 'GET', '/r/payers?limit=200')).data.rows.find((x) => x.id === planRow.payer_id);
   const lkPlans = await call(tk.reception, 'GET', `/lookup/plans?f_payer_id=${payerRow.id}`);
   ok('lookup can filter plans by payer', lkPlans.status === 200 && lkPlans.data.length >= 1 && lkPlans.data.every((x) => x.id), lkPlans.data);
   ok('lookup ignores unknown filter fields (no 500)', (await call(tk.reception, 'GET', '/lookup/plans?f_password_hash=1&f_nope=2')).status === 200);
