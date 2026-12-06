@@ -2,7 +2,7 @@
 /** Price configuration: one place for treatment / test / dental / pharmacy / package prices, bulk changes, payer prices */
 const express = require('express');
 const db = require('../db');
-const { wrap, bad, notFound, need, audit, round2 } = require('../lib');
+const { wrap, bad, notFound, conflict, need, audit, round2, today, getVisit, addCharge, priceFor } = require('../lib');
 
 const router = express.Router();
 const view = need('pricing.view');
@@ -157,6 +157,141 @@ router.put('/pricing/lists/:id/service/:serviceId', edit, wrap(async (req, res) 
     await audit(client, req.user, 'PRICE_LIST_CHANGE', 'price_lists', id, { service_id: sid, from: ex ? ex.price : null, to: req.body.price }, req.ip);
   });
   res.json({ ok: true });
+}));
+
+/* ---- sell a package on a visit: the package price is spread over its services ---- */
+router.get('/packages/available', need('billing.cashier'), wrap(async (req, res) => {
+  const d = today();
+  const { rows } = await db.query(
+    `SELECT p.id, p.name, p.price, p.category, p.valid_to,
+            (SELECT COALESCE(sum(s.price * i.qty),0) FROM "billing"."package_items" i JOIN "billing"."services" s ON s.id=i.service_id WHERE i.package_id=p.id AND i.is_deleted=false) AS list_total,
+            (SELECT count(*)::int FROM "billing"."package_items" i WHERE i.package_id=p.id AND i.is_deleted=false) AS items
+       FROM "billing"."packages" p
+      WHERE p.is_deleted=false AND p.active AND (p.valid_from IS NULL OR p.valid_from <= $1::date) AND (p.valid_to IS NULL OR p.valid_to >= $1::date)
+        AND EXISTS (SELECT 1 FROM "billing"."package_items" i WHERE i.package_id=p.id AND i.is_deleted=false)
+      ORDER BY p.name`, [d]);
+  res.json(rows);
+}));
+
+router.post('/visits/:id/package', need('billing.cashier'), wrap(async (req, res) => {
+  const vid = Number(req.params.id); const pid = Number((req.body || {}).package_id);
+  if (!Number.isSafeInteger(vid) || !Number.isSafeInteger(pid)) throw bad('Choose a package');
+  const out = await db.tx(async (client) => {
+    const visit = await getVisit(client, vid);
+    if (!visit) throw notFound('Visit not found');
+    if (['Completed', 'Cancelled'].includes(visit.status)) throw conflict(`This visit is ${visit.status}`);
+    const pkg = (await client.query(`SELECT * FROM "billing"."packages" WHERE id=$1 AND is_deleted=false`, [pid])).rows[0];
+    if (!pkg) throw notFound('Package not found');
+    const d = today();
+    if (!pkg.active) throw conflict('This package is switched off');
+    if ((pkg.valid_from && String(pkg.valid_from).slice(0, 10) > d) || (pkg.valid_to && String(pkg.valid_to).slice(0, 10) < d)) throw conflict('This package is not valid today');
+    const items = (await client.query(
+      `SELECT i.service_id, i.qty, s.name FROM "billing"."package_items" i JOIN "billing"."services" s ON s.id=i.service_id WHERE i.package_id=$1 AND i.is_deleted=false ORDER BY i.id`, [pid])).rows;
+    if (!items.length) throw conflict('This package has no services');
+    const lines = [];
+    for (const it of items) {
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const list = round2((await priceFor(client, it.service_id, { ...visit, payer_type: 'Cash' })).price * qty);
+      lines.push({ ...it, qty, list });
+    }
+    const listTotal = round2(lines.reduce((a, l) => a + l.list, 0));
+    const total = round2(Number(pkg.price));
+    let left = total;
+    lines.forEach((l, i) => {
+      l.amount = i === lines.length - 1 ? left : round2(listTotal > 0 ? total * l.list / listTotal : total / lines.length);
+      left = round2(left - l.amount);
+    });
+    const made = [];
+    for (const l of lines) {
+      made.push(await addCharge(client, { visit, service_id: l.service_id, qty: 1, unit_price: l.amount, source: 'Manual',
+        description: `${l.name}${l.qty > 1 ? ` x${l.qty}` : ''} (Package: ${pkg.name})`, user: req.user }));
+    }
+    await audit(client, req.user, 'PACKAGE_SOLD', 'visits', vid, { package_id: pid, package: pkg.name, price: total, lines: made.length }, req.ip);
+    return { package: pkg.name, price: total, list_total: listTotal, saving: round2(Math.max(0, listTotal - total)), charges: made.length };
+  });
+  res.status(201).json(out);
+}));
+
+/* ---- price alerts: things that need a manager's attention ---- */
+const days = (n) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+router.get('/pricing/alerts', view, wrap(async (req, res) => {
+  const t = today(); const soon = days(14); const soon30 = days(30);
+  const out = [];
+  const add = (severity, type, title, detail, link, count) => out.push({ severity, type, title, detail: detail || '', link: link || null, count: count ?? null });
+  const list = (rows, f) => rows.slice(0, 8).map(f).join(', ') + (rows.length > 8 ? ` +${rows.length - 8} more` : '');
+  const q = async (sql, p) => (await db.query(sql, p || [])).rows;
+
+  const zero = await q(`SELECT name FROM "billing"."services" WHERE is_deleted=false AND active AND price <= 0 AND code <> 'PHARM' ORDER BY name`);
+  if (zero.length) add('high', 'zero_price', `${zero.length} active service(s) have no price`, list(zero, (r) => r.name), '/pricing', zero.length);
+  const zeroDrug = await q(`SELECT generic_name AS name FROM "pharmacy"."drugs" WHERE is_deleted=false AND active AND price <= 0 ORDER BY generic_name`);
+  if (zeroDrug.length) add('high', 'zero_price', `${zeroDrug.length} active drug(s) have no selling price`, list(zeroDrug, (r) => r.name), '/pricing', zeroDrug.length);
+
+  const belowCost = await q(
+    `SELECT d.generic_name AS name, d.price, max(b.cost_price) AS cost FROM "pharmacy"."drugs" d JOIN "inventory"."stock_batches" b ON b.drug_id=d.id AND b.is_deleted=false AND b.qty_on_hand > 0
+      WHERE d.is_deleted=false AND d.active AND b.cost_price > d.price GROUP BY d.id, d.generic_name, d.price ORDER BY d.generic_name`);
+  if (belowCost.length) add('high', 'below_cost', `${belowCost.length} drug(s) are priced below the cost of stock in hand`, list(belowCost, (r) => `${r.name} (sell ${Number(r.price).toFixed(2)} < cost ${Number(r.cost).toFixed(2)})`), '/pricing', belowCost.length);
+
+  const above = await q(
+    `SELECT l.name AS list, s.name FROM "billing"."price_list_items" i JOIN "billing"."price_lists" l ON l.id=i.price_list_id AND l.is_deleted=false AND l.active
+       JOIN "billing"."services" s ON s.id=i.service_id WHERE i.is_deleted=false AND s.is_deleted=false AND i.price > s.price ORDER BY l.name, s.name`);
+  if (above.length) add('medium', 'list_above_cash', `${above.length} payer / corporate price(s) are higher than the cash price`, list(above, (r) => `${r.name} in ${r.list}`), '/pricing', above.length);
+
+  for (const l of await q(`SELECT name, valid_to FROM "billing"."price_lists" WHERE is_deleted=false AND active AND valid_to IS NOT NULL AND valid_to < $1::date ORDER BY valid_to`, [t]))
+    add('high', 'price_list_expired', `Price list "${l.name}" expired on ${String(l.valid_to).slice(0, 10)}`, 'Bills now use the normal cash prices for this payer. Renew the dates or switch the list off.', '/r/price_lists');
+  for (const l of await q(`SELECT name, valid_to FROM "billing"."price_lists" WHERE is_deleted=false AND active AND valid_to BETWEEN $1::date AND $2::date ORDER BY valid_to`, [t, soon]))
+    add('medium', 'price_list_expiring', `Price list "${l.name}" ends on ${String(l.valid_to).slice(0, 10)}`, '', '/r/price_lists');
+
+  for (const o of await q(`SELECT name, valid_to FROM "billing"."offers" WHERE is_deleted=false AND active AND valid_to < $1::date ORDER BY valid_to`, [t]))
+    add('info', 'offer_expired', `Offer "${o.name}" ended on ${String(o.valid_to).slice(0, 10)} but is still switched on`, 'It no longer applies. Switch it off to keep the list tidy.', '/r/offers');
+  for (const o of await q(`SELECT name, valid_to FROM "billing"."offers" WHERE is_deleted=false AND active AND valid_to BETWEEN $1::date AND $2::date ORDER BY valid_to`, [t, days(7)]))
+    add('medium', 'offer_expiring', `Offer "${o.name}" ends on ${String(o.valid_to).slice(0, 10)}`, '', '/r/offers');
+  const deep = await q(`SELECT name, value FROM "billing"."offers" WHERE is_deleted=false AND active AND offer_type='Percent' AND value >= 50 ORDER BY name`);
+  if (deep.length) add('medium', 'offer_deep', `${deep.length} active offer(s) give 50% or more off`, list(deep, (r) => `${r.name} (${Number(r.value)}%)`), '/r/offers', deep.length);
+
+  const pk = await q(
+    `SELECT p.id, p.name, p.price, p.valid_to, (SELECT count(*)::int FROM "billing"."package_items" i WHERE i.package_id=p.id AND i.is_deleted=false) AS items,
+            (SELECT COALESCE(sum(s.price * i.qty),0) FROM "billing"."package_items" i JOIN "billing"."services" s ON s.id=i.service_id WHERE i.package_id=p.id AND i.is_deleted=false) AS list_total
+       FROM "billing"."packages" p WHERE p.is_deleted=false AND p.active`);
+  const noItems = pk.filter((p) => !p.items);
+  if (noItems.length) add('high', 'package_empty', `${noItems.length} active package(s) have no services`, list(noItems, (r) => r.name), '/r/packages', noItems.length);
+  const noSaving = pk.filter((p) => p.items && Number(p.list_total) > 0 && Number(p.price) >= Number(p.list_total));
+  if (noSaving.length) add('medium', 'package_no_saving', `${noSaving.length} package(s) cost the same or more than buying the services separately`, list(noSaving, (r) => `${r.name} (${Number(r.price).toFixed(2)} vs ${Number(r.list_total).toFixed(2)})`), '/r/packages', noSaving.length);
+  const cheap = pk.filter((p) => p.items && Number(p.list_total) > 0 && Number(p.price) < Number(p.list_total) * 0.4);
+  if (cheap.length) add('medium', 'package_deep', `${cheap.length} package(s) are priced under 40% of their services`, list(cheap, (r) => `${r.name} (${Number(r.price).toFixed(2)} vs ${Number(r.list_total).toFixed(2)})`), '/r/packages', cheap.length);
+  const pkExp = pk.filter((p) => p.valid_to && String(p.valid_to).slice(0, 10) < t);
+  if (pkExp.length) add('info', 'package_expired', `${pkExp.length} package(s) are past their end date but still switched on`, list(pkExp, (r) => r.name), '/r/packages', pkExp.length);
+  const pkSoon = pk.filter((p) => p.valid_to && String(p.valid_to).slice(0, 10) >= t && String(p.valid_to).slice(0, 10) <= soon);
+  if (pkSoon.length) add('medium', 'package_expiring', `${pkSoon.length} package(s) end within 14 days`, list(pkSoon, (r) => `${r.name} (${String(r.valid_to).slice(0, 10)})`), '/r/packages', pkSoon.length);
+
+  const corps = await q(
+    `SELECT c.id, c.name, c.credit_limit, c.credit_alert_pct, c.contract_end,
+            (SELECT COALESCE(sum(payer_share - payer_paid),0) FROM "billing"."invoices" WHERE corporate_id=c.id AND payer_type='Corporate' AND status <> 'Cancelled' AND is_deleted=false) AS outstanding
+       FROM "insurance"."corporate_accounts" c WHERE c.is_deleted=false AND c.active`);
+  for (const c of corps) {
+    const limit = Number(c.credit_limit); const used = Number(c.outstanding);
+    if (limit > 0) {
+      const pct = Math.round((used / limit) * 100);
+      if (pct >= 100) add('high', 'credit_exceeded', `${c.name}: credit limit reached (${pct}%)`, `Outstanding ${used.toFixed(2)} of ${limit.toFixed(2)}. New corporate bills need a manager override.`, '/r/corporate_accounts');
+      else if (pct >= Number(c.credit_alert_pct || 80)) add('medium', 'credit_high', `${c.name}: ${pct}% of credit limit used`, `Outstanding ${used.toFixed(2)} of ${limit.toFixed(2)}.`, '/r/corporate_accounts');
+    }
+    const ce = c.contract_end ? String(c.contract_end).slice(0, 10) : null;
+    if (ce && ce < t) add('high', 'contract_expired', `${c.name}: contract ended on ${ce}`, 'New corporate bills are blocked until the contract is renewed or a manager overrides.', '/r/corporate_accounts');
+    else if (ce && ce <= soon30) add('medium', 'contract_expiring', `${c.name}: contract ends on ${ce}`, '', '/r/corporate_accounts');
+  }
+
+  const ch = await q(`SELECT created_at, username, resource, record_id, details FROM "admin"."audit_log" WHERE action='PRICE_CHANGE' AND created_at > now() - interval '7 days' ORDER BY id DESC LIMIT 500`);
+  let big = 0; const bigList = [];
+  for (const r of ch) {
+    let d = r.details; if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = null; } }
+    const f = d && d.price ? Number(d.price.from) : 0; const to = d && d.price ? Number(d.price.to) : 0;
+    if (f > 0 && Math.abs(to - f) / f >= 0.25) { big++; if (bigList.length < 8) bigList.push(`${r.resource} #${r.record_id}: ${f.toFixed(2)} → ${to.toFixed(2)} (${r.username})`); }
+  }
+  if (big) add('medium', 'big_change', `${big} price change(s) of 25% or more in the last 7 days`, bigList.join(', ') + (big > 8 ? ` +${big - 8} more` : ''), null, big);
+  add('info', 'recent_changes', `${ch.length} price change(s) in the last 7 days`, '', null, ch.length);
+
+  const rank = { high: 0, medium: 1, info: 2 };
+  out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+  res.json({ as_of: t, counts: { high: out.filter((a) => a.severity === 'high').length, medium: out.filter((a) => a.severity === 'medium').length, info: out.filter((a) => a.severity === 'info').length }, alerts: out });
 }));
 
 module.exports = router;

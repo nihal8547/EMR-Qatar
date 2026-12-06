@@ -120,6 +120,9 @@ async function createOrRefreshInvoice(client, user, visitId, opts = {}) {
 
   if (visit.payer_type === 'Corporate') {
     const corp = (await client.query(`SELECT * FROM "insurance"."corporate_accounts" WHERE id=$1`, [visit.corporate_id])).rows[0];
+    if (corp.contract_end && String(corp.contract_end).slice(0, 10) < require('./lib').today() && !(opts.override_credit && user.perms.has('billing.approve_discount'))) {
+      throw conflict(`The contract with ${corp.name} ended on ${String(corp.contract_end).slice(0, 10)}. Renew the contract (Corporate Credit Accounts) or ask a manager to override.`);
+    }
     const out = await corporateOutstanding(client, visit.corporate_id, existing ? existing.id : null);
     if (Number(corp.credit_limit) > 0 && out + split.payer_share > Number(corp.credit_limit) + 0.005) {
       if (!(opts.override_credit && user.perms.has('billing.approve_discount'))) {

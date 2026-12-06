@@ -206,6 +206,19 @@ const H = {
     ctx.data.amount = round2(qty * unit);
   },
 
+  async offerBefore(ctx) {
+    const m = { ...(ctx.existing || {}), ...ctx.data };
+    const v = Number(m.value);
+    if (!(v > 0)) throw bad('Enter the discount value (more than 0)');
+    if (m.offer_type === 'Percent' && v > 100) throw bad('A percentage discount cannot be more than 100');
+    if (m.scope === 'Category' && !m.category) throw bad('Choose the category this offer applies to');
+    if (m.scope === 'Service' && !m.service_id) throw bad('Choose the service this offer applies to');
+    if (m.valid_from && m.valid_to && String(m.valid_to).slice(0, 10) < String(m.valid_from).slice(0, 10)) throw bad('The end date is before the start date');
+    if (m.scope === 'All services') { ctx.data.category = null; ctx.data.service_id = null; }
+    if (m.scope === 'Category') ctx.data.service_id = null;
+    if (m.scope === 'Service') ctx.data.category = null;
+  },
+
   async requestedByBefore(ctx) { if (ctx.mode === 'create') ctx.data.requested_by = ctx.user.id; },
   async billCancelBefore(ctx) {
     if (ctx.mode === 'update') throw conflict('A cancel request cannot be edited; reject it and raise a new one');

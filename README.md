@@ -9,6 +9,14 @@ One registry file set (`backend/src/registry/`) drives the tables, the REST API,
 ## Doctor consultation fees
 **Billing → Doctor Consultation Fees**: set a fee per doctor, for all visit types ("Any") or for one type (OPD, Follow-up, Tele, Emergency), with optional validity dates. It is used at check-in, in the price preview, and when the doctor of a visit is changed. Without a row the department fee in Service Master applies; an insurer / corporate price list that sets its own consultation price still wins. Hospital Manager and Super Admin can edit; reception and cashier can view. Test: `node test/doctor_fees.js` on `db:reset:demo`.
 
+## Pricing, offers, packages and corporate contracts
+
+- **Price Configuration** (Billing): edit any price inline, bulk change by % / amount, payer and corporate price lists. Price lists have *Valid from / until*; an expired list is ignored and bills fall back to cash prices.
+- **Offers & Promotions**: discount by % or QAR, for all services, one category or one service, for Cash (default) / Insurance / Corporate / Any payer, with dates, a per-item cap and a minimum price. The best matching offer is applied automatically to new bill items; offers never stack.
+- **Packages**: package type and validity dates. Cashier / front desk adds a package to a visit bill from the bill screen ("Add a package…"); the package price is spread over its services so the lines add up exactly.
+- **Corporate companies**: contract no / start / end and a credit alert %. A corporate bill is blocked after the contract end date or above the credit limit unless a manager overrides.
+- **Price alerts** (Price Configuration, third tab): zero prices, drugs priced below stock cost, payer price above cash, expired / expiring price lists, offers and packages, packages with no saving, corporate credit use and contract expiry, and large price changes in the last 7 days.
+
 ## Vaccination register and growth charts
 Sidebar **Clinical → Vaccinations**: due/overdue list for children, per-patient schedule (given, refused, deferred, overdue, upcoming, optional), outside doses, batch/expiry, printable vaccination card. The routine schedule is loaded by `npm run db:catalog` from the Qatar MoPH national schedule and is editable in **Vaccine Master**: verify it against the current MoPH schedule before go-live. **Growth Charts (WHO)** plots weight, length/height, head circumference and BMI against the WHO Child Growth Standards (0–5 years, z-scores and percentiles, flags below -2 / above +2 SD); triage vitals feed it automatically. Premature-birth age correction is not applied. Test: `node test/paediatrics.js` on `db:reset:demo`.
 

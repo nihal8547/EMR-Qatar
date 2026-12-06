@@ -11,6 +11,14 @@ const chip = ref('all')
 const CHIPS: [string, string][] = [['all', 'All'], ['due', 'Has dues'], ['Lab', 'Lab tests'], ['Radiology', 'X-ray / Imaging'], ['Consultation', 'Consultation'], ['Procedure', 'Procedures'], ['Pharmacy', 'Pharmacy']]
 const total = ref(0); const page = ref(1); const loadingList = ref(false)
 const bySource = computed(() => { const o: Record<string, number> = {}; for (const c of d.value?.pending || []) o[c.source] = (o[c.source] || 0) + Number(c.amount); return o })
+const pkgs = ref<any[]>([]); const pkgId = ref<number | ''>('')
+async function loadPkgs() { if (!can('billing.cashier') || pkgs.value.length) return; try { pkgs.value = await api('/packages/available') } catch { /* optional */ } }
+async function addPackage() {
+  if (!pkgId.value || !sel.value) return
+  const r: any = await run(() => api(`/visits/${sel.value}/package`, { method: 'POST', body: { package_id: pkgId.value } }), 'Package added to the bill')
+  if (r) { pkgId.value = ''; await Promise.all([loadVisit(), loadList()]) }
+}
+watch(sel, (v) => { if (v) loadPkgs() }, { immediate: true })
 async function removeItem(c: any) {
   const reason = prompt(`Remove "${c.description}" from this bill?\nThe ${c.source === 'Manual' ? 'charge' : 'test / order'} is cancelled too, if not started.\n\nReason (e.g. patient declined):`); if (!reason) return
   const r: any = await run(() => api(`/billing/charges/${c.id}/remove`, { method: 'POST', body: { reason } }), 'Item removed')
@@ -125,6 +133,10 @@ async function closeSession() {
           <div class="bar"><h2 style="margin:0">Bill items <span class="cnt-pill">{{ items.length }}</span></h2><div class="sp"></div>
             <span v-if="inv" class="muted small">Invoice {{ inv.invoice_no }}</span><span v-if="inv" class="badge" :class="badgeClass(inv.status)">{{ inv.status }}</span>
             <NuxtLink v-if="inv" :to="`/print/invoice/${inv.id}`" class="btn sm">🖨 Print</NuxtLink></div>
+          <div v-if="pkgs.length && d.visit.status !== 'Cancelled' && d.visit.status !== 'Completed'" class="bar no-print" style="margin:6px 0">
+            <select v-model="pkgId" style="max-width:340px"><option value="">Add a package…</option><option v-for="p in pkgs" :key="p.id" :value="p.id">{{ p.name }} — {{ money(p.price) }}<template v-if="Number(p.list_total) > Number(p.price)"> (save {{ money(Number(p.list_total) - Number(p.price)) }})</template></option></select>
+            <button class="sm" :disabled="busy || !pkgId" @click="addPackage">+ Add package</button>
+          </div>
           <div v-if="!items.length" class="none-txt">No charges for this visit yet.</div>
           <table v-else class="bill"><thead><tr><th style="width:34px">#</th><th>Item</th><th>Source</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th style="width:34px" class="no-print"></th></tr></thead>
             <tbody><tr v-for="(c, i) in items" :key="(c.billed ? 'i' : 'p') + c.id"><td class="muted">{{ i + 1 }}</td>

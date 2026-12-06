@@ -55,12 +55,14 @@ async function priceFor(client, serviceId, visit) {
   const { rows } = await client.query(`SELECT * FROM "billing"."services" WHERE id=$1 AND is_deleted=false`, [serviceId]);
   if (!rows.length) throw bad('Service not found');
   const svc = rows[0];
+  const day = today();
   let price = Number(svc.price);
   let listQuery = null;
+  const valid = `AND (valid_from IS NULL OR valid_from <= $2::date) AND (valid_to IS NULL OR valid_to >= $2::date)`;
   if (visit && visit.payer_type === 'Insurance' && visit.policy_payer_id) {
-    listQuery = [`SELECT * FROM "billing"."price_lists" WHERE payer_id=$1 AND active AND is_deleted=false ORDER BY id LIMIT 1`, [visit.policy_payer_id]];
+    listQuery = [`SELECT * FROM "billing"."price_lists" WHERE payer_id=$1 AND active AND is_deleted=false ${valid} ORDER BY id LIMIT 1`, [visit.policy_payer_id, day]];
   } else if (visit && visit.payer_type === 'Corporate' && visit.corporate_id) {
-    listQuery = [`SELECT * FROM "billing"."price_lists" WHERE corporate_id=$1 AND active AND is_deleted=false ORDER BY id LIMIT 1`, [visit.corporate_id]];
+    listQuery = [`SELECT * FROM "billing"."price_lists" WHERE corporate_id=$1 AND active AND is_deleted=false ${valid} ORDER BY id LIMIT 1`, [visit.corporate_id, day]];
   }
   if (listQuery) {
     const pl = (await client.query(listQuery[0], listQuery[1])).rows[0];
@@ -70,13 +72,31 @@ async function priceFor(client, serviceId, visit) {
       price = sp ? Number(sp.price) : price * (1 - Number(pl.discount_pct || 0) / 100);
     }
   }
-  return { price: round2(price), service: svc };
+  price = round2(price);
+  const offer = svc.code === 'PHARM' ? null : await bestOffer(client, svc, price, visit ? visit.payer_type : 'Cash', day);
+  if (offer) price = offer.price;
+  return { price, service: svc, offer: offer ? { id: offer.id, name: offer.name, saving: offer.saving } : null };
 }
 
-/**
- * Post a charge to the visit bill. If the service needs pre-authorisation and the visit is
- * an insurance visit, a pre-auth request is raised automatically (once per visit + service).
- */
+/** The offer that gives the patient the lowest price right now (offers do not stack). */
+async function bestOffer(client, svc, price, payerType, day) {
+  if (!(price > 0)) return null;
+  const { rows } = await client.query(
+    `SELECT * FROM "billing"."offers"
+      WHERE active AND is_deleted=false AND (valid_from IS NULL OR valid_from <= $1::date) AND (valid_to IS NULL OR valid_to >= $1::date)
+        AND (payer_type='Any' OR payer_type=$2)
+        AND (scope='All services' OR (scope='Category' AND category=$3) OR (scope='Service' AND service_id=$4))
+        AND (min_price IS NULL OR min_price <= $5)`, [day, payerType || 'Cash', svc.category, svc.id, price]);
+  let best = null;
+  for (const o of rows) {
+    let off = o.offer_type === 'Percent' ? price * Number(o.value) / 100 : Number(o.value);
+    if (o.max_discount !== null && o.max_discount !== undefined && Number(o.max_discount) > 0) off = Math.min(off, Number(o.max_discount));
+    off = Math.min(round2(off), price);
+    if (off > 0 && (!best || off > best.saving)) best = { id: o.id, name: o.name, saving: off, price: round2(price - off) };
+  }
+  return best;
+}
+
 /** Next token for a doctor (or the walk-in queue when doctorId is null) on a day. Locked per doctor+day so two receptionists never get the same number. */
 async function nextToken(client, doctorId, date, walkin = false) {
   const day = date instanceof Date ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` : date ? String(date).slice(0, 10) : (await client.query('SELECT CURRENT_DATE::text d')).rows[0].d;

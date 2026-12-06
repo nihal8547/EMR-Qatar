@@ -2,7 +2,11 @@
 definePageMeta({ perm: 'pricing.view' })
 const { api } = useApi(); const { err, ok } = useUi(); const { can } = useAuth()
 const canEdit = computed(() => can('pricing.edit'))
-const tab = ref<'all' | 'payer'>('all')
+const tab = ref<'all' | 'payer' | 'alerts'>('all')
+const alerts = ref<any>(null)
+async function loadAlerts() { try { alerts.value = await api('/pricing/alerts') } catch (e) { err(e) } }
+const sevClass = (s: string) => (s === 'high' ? 'red' : s === 'medium' ? 'amber' : 'grey')
+onMounted(loadAlerts)
 
 /* ---------------- all prices ---------------- */
 const st = reactive({ q: '', kind: '', category: '', active: false, page: 1, limit: 50 })
@@ -75,7 +79,7 @@ async function exportCsv() {
   } catch (e) { err(e) }
 }
 const kindLabel: Record<string, string> = { service: 'Service', drug: 'Drug', package: 'Package' }
-const addLinks = [['service', '/r/services/new', '+ Service / treatment / test'], ['drug', '/r/drugs/new', '+ Drug'], ['package', '/r/packages/new', '+ Package']]
+const addLinks = [['service', '/r/services/new', '+ Service / treatment / test'], ['drug', '/r/drugs/new', '+ Drug'], ['package', '/r/packages/new', '+ Package'], ['offer', '/r/offers/new', '+ Offer']]
 
 /* ---------------- payer / corporate ---------------- */
 const lists = ref<any[]>([]); const listId = ref<number | null>(null)
@@ -85,7 +89,7 @@ async function loadList() {
   if (!listId.value) { pl.value = null; return }
   try { pl.value = await api(`/pricing/lists/${listId.value}`, { query: { q: pq.value || undefined } }); for (const r of pl.value.rows) pd[r.id] = r.special_price == null ? '' : String(r.special_price) } catch (e) { err(e) }
 }
-watch(tab, (v) => { if (v === 'payer' && !lists.value.length) loadLists() })
+watch(tab, (v) => { if (v === 'payer' && !lists.value.length) loadLists(); if (v === 'alerts') loadAlerts() })
 watch(listId, loadList)
 let pt: any
 watch(pq, () => { clearTimeout(pt); pt = setTimeout(loadList, 300) })
@@ -103,7 +107,30 @@ async function saveSpecial(r: any) {
     <div class="tabs">
       <button :class="{ on: tab === 'all' }" @click="tab = 'all'">All prices</button>
       <button :class="{ on: tab === 'payer' }" @click="tab = 'payer'">Insurance &amp; corporate prices</button>
+      <button :class="{ on: tab === 'alerts' }" @click="tab = 'alerts'">Price alerts <span v-if="alerts && (alerts.counts.high + alerts.counts.medium)" class="cnt-pill">{{ alerts.counts.high + alerts.counts.medium }}</span></button>
+      <NuxtLink v-if="can('offers.view')" to="/r/offers" class="btn sm" style="margin-left:8px">🏷 Offers &amp; promotions</NuxtLink>
+      <NuxtLink v-if="can('packages.view')" to="/r/packages" class="btn sm">📦 Packages</NuxtLink>
+      <NuxtLink v-if="can('corporate_accounts.view')" to="/r/corporate_accounts" class="btn sm">🏢 Corporate companies</NuxtLink>
     </div>
+
+    <template v-if="tab === 'alerts'">
+      <div v-if="!alerts" class="muted">Loading…</div>
+      <template v-else>
+        <div class="cards">
+          <div class="card"><div class="muted small">Needs action</div><div style="font-size:22px;font-weight:600">{{ alerts.counts.high }}</div></div>
+          <div class="card"><div class="muted small">Review soon</div><div style="font-size:22px;font-weight:600">{{ alerts.counts.medium }}</div></div>
+          <div class="card"><div class="muted small">For information</div><div style="font-size:22px;font-weight:600">{{ alerts.counts.info }}</div></div>
+        </div>
+        <div v-if="!alerts.alerts.length" class="card">No price alerts. 👍</div>
+        <div v-for="(a, i) in alerts.alerts" :key="i" class="card">
+          <span class="badge" :class="sevClass(a.severity)">{{ a.severity === 'high' ? 'Action' : a.severity === 'medium' ? 'Review' : 'Info' }}</span>
+          <b style="margin-left:8px">{{ a.title }}</b>
+          <div v-if="a.detail" class="muted small" style="margin-top:4px">{{ a.detail }}</div>
+          <NuxtLink v-if="a.link && a.link !== '/pricing'" :to="a.link" class="btn sm" style="margin-top:6px">Open</NuxtLink>
+        </div>
+        <p><button class="sm" @click="loadAlerts">↻ Refresh</button></p>
+      </template>
+    </template>
 
     <template v-if="tab === 'all'">
       <div class="cards">

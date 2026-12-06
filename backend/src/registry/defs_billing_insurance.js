@@ -29,6 +29,8 @@ module.exports = (R) => {
     'payer_id:ref=payers:Insurance payer:list',
     'corporate_id:ref=corporate_accounts:Corporate account:list',
     'discount_pct:decimal:Default discount %:list,def=0',
+    'valid_from:date:Valid from:list',
+    'valid_to:date:Valid until:list',
     'active:bool:Active:list,def=true',
   ], { schema: 'billing', children: [['price_list_items', 'price_list_id', 'Special prices']], help: 'Special prices override the cash price; the default discount applies to services without a special price.' });
 
@@ -41,7 +43,10 @@ module.exports = (R) => {
   R('packages', 'billing', 'Packages & Bundles', [
     'name:text::req,list,search',
     'price:money:Package price:req,list',
+    'category:select=Health checkup/Antenatal/Dental/Vaccination/Chronic care/Corporate/Other:Package type:list,filter',
     'description:text::list',
+    'valid_from:date:Offer valid from:list',
+    'valid_to:date:Offer valid until:list',
     'active:bool:Active:list,def=true',
   ], { schema: 'billing', children: [['package_items', 'package_id', 'Included services']] });
 
@@ -50,6 +55,22 @@ module.exports = (R) => {
     'service_id:ref=services:Service:req,list',
     'qty:int:Qty:list,def=1',
   ], { schema: 'billing', menu: false, disp: ['id'] });
+
+  R('offers', 'billing', 'Offers & Promotions', [
+    'name:text:Offer name:req,list,search',
+    'scope:select=All services/Category/Service:Applies to:req,list,def=All services',
+    'category:select=Consultation/Lab/Radiology/Procedure/Dental/Package/Other:Category (when scope = Category)',
+    'service_id:ref=services:Service (when scope = Service)',
+    'offer_type:select=Percent/Amount:Discount type:req,list,def=Percent',
+    'value:decimal:Discount value (% or QAR):req,list',
+    'max_discount:money:Max discount per item (QAR)',
+    'min_price:money:Only if price is at least (QAR)',
+    'payer_type:select=Cash/Any/Insurance/Corporate:For payer:list,def=Cash',
+    'valid_from:date:Starts:list',
+    'valid_to:date:Ends:list',
+    'active:bool:Active:list,def=true',
+    'notes:text',
+  ], { schema: 'billing', help: 'The best matching offer is applied automatically to the price of new bill items (offers do not stack). Insurance prices are normally contract-fixed, so offers default to cash patients only.', hooks: { before: 'offerBefore' } });
 
   R('charges', 'billing', 'Charges (Bill Lines)', [
     'visit_id:ref=visits:Visit:req,list',
@@ -338,6 +359,10 @@ module.exports = (R) => {
     'credit_limit:money:Credit limit (QAR):list,def=0',
     'credit_days:int:Credit days:list,def=30',
     'discount_pct:decimal:Agreed discount %:list,def=0',
+    'contract_no:text:Contract no',
+    'contract_start:date:Contract start',
+    'contract_end:date:Contract end:list',
+    'credit_alert_pct:int:Credit alert at % of limit:def=80',
     'active:bool:Active:list,def=true',
     'notes:text',
   ], { schema: 'insurance', children: [['guarantee_letters', 'corporate_id'], ['corporate_payments', 'corporate_id']] });
