@@ -366,4 +366,5 @@ async function main() {
   console.log('Users: admin, manager, reception, nurse, drsara, drravi, drdental, lab, radiology, pharmacist, store, cashier, claims, accountant, hr, patient');
 }
 
-main().then(() => db.pool.end()).catch((e) => { console.error(e.message); process.exit(1); });
+module.exports = { ROLES, expand, ALL };
+if (require.main === module) main().then(() => db.pool.end()).catch((e) => { console.error(e.message); process.exit(1); });

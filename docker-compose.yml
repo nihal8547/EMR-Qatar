@@ -1,5 +1,8 @@
 # Dedicated project name, database, volume and network: nothing here is shared with n8n or any other stack.
 name: qatar-hms
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }   # logs rotate: the disk never fills up with logs
 services:
   db:
     image: postgres:16-alpine
@@ -10,6 +13,9 @@ services:
       POSTGRES_DB: qatar_hms
     volumes:
       - hms_pgdata:/var/lib/postgresql/data
+    logging: *logging
+    stop_grace_period: 30s
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hms -d qatar_hms"]
       interval: 5s
@@ -31,6 +37,11 @@ services:
       MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    logging: *logging
+    stop_grace_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
     ports:
       - "${APP_PORT:-4000}:4000"
 

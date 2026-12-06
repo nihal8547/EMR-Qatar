@@ -18,10 +18,19 @@ app.disable('x-powered-by');
 // Behind a reverse proxy (nginx, Caddy, a load balancer) set TRUST_PROXY=1 so the real client IP is logged. Never trust forwarded headers when the app is exposed directly.
 app.set('trust proxy', process.env.TRUST_PROXY ? (Number.isNaN(Number(process.env.TRUST_PROXY)) ? process.env.TRUST_PROXY : Number(process.env.TRUST_PROXY)) : false);
 app.use(compression({ threshold: 1024 }));
-// request timing: log slow API calls so loading problems are visible in the server log
+// request id (returned in X-Request-Id and written to the log, so a user's error can be found) + one JSON access-log line per API call.
+// No query string, body or patient data is logged. ACCESS_LOG=false switches it off; health checks are never logged.
+const ACCESS_LOG = (process.env.ACCESS_LOG || (process.env.NODE_ENV === 'production' ? 'true' : 'false')) === 'true';
 app.use((req, res, next) => {
+  req.id = (req.get('x-request-id') || '').replace(/[^\w.-]/g, '').slice(0, 40) || require('crypto').randomUUID().slice(0, 12);
+  res.set('X-Request-Id', req.id);
   const t0 = Date.now();
-  res.on('finish', () => { const ms = Date.now() - t0; if (req.path.startsWith('/api') && (ms > 1500 || res.statusCode >= 500)) console.warn(`[api] ${req.method} ${req.originalUrl.split('?')[0]} -> ${res.statusCode} in ${ms}ms`); });
+  res.on('finish', () => {
+    if (!req.path.startsWith('/api') || req.path === '/api/health' || req.path === '/api/ready') return;
+    const ms = Date.now() - t0;
+    if (ACCESS_LOG) console.log(JSON.stringify({ t: new Date().toISOString(), id: req.id, m: req.method, p: req.originalUrl.split('?')[0], s: res.statusCode, ms, u: req.user ? req.user.id : undefined, ip: req.ip }));
+    else if (ms > 1500 || res.statusCode >= 500) console.warn(`[api] ${req.id} ${req.method} ${req.originalUrl.split('?')[0]} -> ${res.statusCode} in ${ms} ms`);
+  });
   next();
 });
 app.use((req, res, next) => {
@@ -43,6 +52,17 @@ app.use('/api/public', require('./security').rateLimit({ max: 60 }));
 app.get('/api/health', wrap(async (req, res) => {
   await db.query('SELECT 1');
   res.json({ ok: true });
+}));
+// readiness: database answers AND every table of this version exists (false while an upgrade is still pending / the DB is behind the code)
+let readyCache = { t: 0, v: null };
+app.get('/api/ready', wrap(async (req, res) => {
+  if (Date.now() - readyCache.t > 15000) {
+    const want = reg.order.map((k) => `${reg.resources[k].schema}.${reg.resources[k].table}`);
+    const have = new Set((await db.query(`SELECT table_schema||'.'||table_name AS t FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')`)).rows.map((r) => r.t));
+    const missing = want.filter((t) => !have.has(t));
+    readyCache = { t: Date.now(), v: { ok: !missing.length, missing_tables: missing.length } };
+  }
+  res.status(readyCache.v.ok ? 200 : 503).json(readyCache.v);
 }));
 
 app.use('/api/auth', auth.router);
@@ -114,8 +134,8 @@ app.use((err, req, res, next) => {
     return res.status(503).json({ error: 'The database is busy or unavailable. Please try again in a moment.' });
   }
   if (err && ['22P02','22003','22007','22008','22001','23502','23503','23505','23514'].includes(err.code)) return res.status(400).json({ error: 'Invalid value in request' });
-  console.error(err);
-  return res.status(500).json({ error: 'Something went wrong on the server' });
+  console.error(`[error] ${req.id || '-'} ${req.method} ${req.originalUrl.split('?')[0]}`, err);
+  return res.status(500).json({ error: 'Something went wrong on the server', request_id: req.id });
 });
 
 const PORT = Number(process.env.PORT || 4000);
@@ -125,7 +145,7 @@ if (require.main === module) {
   const server = app.listen(PORT, () => console.log(`Qatar HMS API listening on http://localhost:${PORT}`));
   server.keepAliveTimeout = 65000; server.headersTimeout = 66000; server.requestTimeout = 60000;
   process.on('unhandledRejection', (e) => console.error('[process] unhandledRejection:', e));
-  process.on('uncaughtException', (e) => console.error('[process] uncaughtException:', e));
+  process.on('uncaughtException', (e) => { console.error('[process] uncaughtException (exiting, the container restarts):', e); process.exit(1); });
   const stop = (sig) => { console.log(`${sig}: shutting down`); server.close(() => db.pool.end().finally(() => process.exit(0))); setTimeout(() => process.exit(0), 10000).unref(); };
   process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT'));
 }

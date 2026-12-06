@@ -1,10 +1,12 @@
 -- Qatar HMS: generated from backend/src/registry. DO NOT EDIT BY HAND.
 -- Regenerate with: npm run db:build
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE SCHEMA IF NOT EXISTS "admin";
 CREATE SCHEMA IF NOT EXISTS "assets";
 CREATE SCHEMA IF NOT EXISTS "auth";
 CREATE SCHEMA IF NOT EXISTS "billing";
 CREATE SCHEMA IF NOT EXISTS "clinical";
+CREATE SCHEMA IF NOT EXISTS "dental";
 CREATE SCHEMA IF NOT EXISTS "finance";
 CREATE SCHEMA IF NOT EXISTS "hr";
 CREATE SCHEMA IF NOT EXISTS "insurance";
@@ -165,6 +167,7 @@ CREATE TABLE "auth"."users" (
   "licence_no" text,
   "licence_expiry" date,
   "patient_id" bigint,
+  "must_change_password" boolean,
   "active" boolean,
   "last_login" timestamptz,
   "is_deleted" boolean NOT NULL DEFAULT false,
@@ -189,6 +192,7 @@ CREATE TABLE "mpi"."patients" (
   "address" text,
   "blood_group" text,
   "language" text,
+  "whatsapp_ok" boolean,
   "occupation" text,
   "employer_id" bigint,
   "emergency_name" text,
@@ -304,8 +308,16 @@ CREATE TABLE "scheduling"."visits" (
   "eligibility_status" text,
   "token_no" integer,
   "complaint" text,
+  "referred_by" text,
   "appointment_id" bigint,
   "closed_at" timestamptz,
+  "cancel_reason" text,
+  "cancelled_by" bigint,
+  "discount_type" text,
+  "discount_value" numeric(14,3),
+  "discount_reason" text,
+  "discount_status" text,
+  "discount_by" bigint,
   "is_deleted" boolean NOT NULL DEFAULT false,
   "created_at" timestamptz NOT NULL DEFAULT now(),
   "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -324,6 +336,7 @@ CREATE TABLE "clinical"."vitals" (
   "spo2" integer,
   "weight_kg" numeric(14,3),
   "height_cm" numeric(14,3),
+  "head_circ_cm" numeric(14,3),
   "pain_score" integer,
   "triage_level" text,
   "notes" text,
@@ -457,6 +470,121 @@ CREATE TABLE "clinical"."referrals" (
   "to_department" text,
   "urgency" text,
   "reason" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "dental"."dental_chart_entries" (
+  "id" bigserial PRIMARY KEY,
+  "patient_id" bigint,
+  "visit_id" bigint,
+  "dentition" text,
+  "tooth_no" text,
+  "surface" text,
+  "condition" text,
+  "entry_date" date,
+  "recorded_by" bigint,
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "dental"."dental_treatment_plans" (
+  "id" bigserial PRIMARY KEY,
+  "plan_no" text,
+  "patient_id" bigint,
+  "doctor_id" bigint,
+  "plan_date" date,
+  "status" text,
+  "total" numeric(14,2),
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "dental"."dental_plan_items" (
+  "id" bigserial PRIMARY KEY,
+  "plan_id" bigint,
+  "dentition" text,
+  "tooth_no" text,
+  "surface" text,
+  "service_id" bigint,
+  "fee" numeric(14,2),
+  "status" text,
+  "done_on" date,
+  "done_visit_id" bigint,
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "clinical"."vaccines" (
+  "id" bigserial PRIMARY KEY,
+  "code" text,
+  "name" text,
+  "protects_against" text,
+  "route" text,
+  "usual_site" text,
+  "active" boolean,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "clinical"."vaccine_schedule" (
+  "id" bigserial PRIMARY KEY,
+  "vaccine_id" bigint,
+  "dose_no" integer,
+  "label" text,
+  "due_age_months" integer,
+  "window_months" integer,
+  "routine" boolean,
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "clinical"."immunizations" (
+  "id" bigserial PRIMARY KEY,
+  "patient_id" bigint,
+  "vaccine_id" bigint,
+  "dose_no" integer,
+  "status" text,
+  "given_on" date,
+  "source" text,
+  "batch_no" text,
+  "expiry_date" date,
+  "site" text,
+  "visit_id" bigint,
+  "recorded_by" bigint,
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "clinical"."growth_measurements" (
+  "id" bigserial PRIMARY KEY,
+  "patient_id" bigint,
+  "measured_on" date,
+  "weight_kg" numeric(14,3),
+  "height_cm" numeric(14,3),
+  "head_circ_cm" numeric(14,3),
+  "source" text,
+  "recorded_by" bigint,
+  "notes" text,
   "is_deleted" boolean NOT NULL DEFAULT false,
   "created_at" timestamptz NOT NULL DEFAULT now(),
   "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -960,6 +1088,21 @@ CREATE TABLE "billing"."services" (
   "created_by" bigint,
   "updated_by" bigint
 );
+CREATE TABLE "billing"."doctor_fees" (
+  "id" bigserial PRIMARY KEY,
+  "doctor_id" bigint,
+  "visit_type" text,
+  "fee" numeric(14,2),
+  "valid_from" date,
+  "valid_to" date,
+  "active" boolean,
+  "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
 CREATE TABLE "billing"."price_lists" (
   "id" bigserial PRIMARY KEY,
   "name" text,
@@ -1099,6 +1242,25 @@ CREATE TABLE "billing"."refunds" (
   "created_by" bigint,
   "updated_by" bigint
 );
+CREATE TABLE "billing"."bill_cancel_requests" (
+  "id" bigserial PRIMARY KEY,
+  "request_no" text,
+  "invoice_id" bigint,
+  "reason" text,
+  "void_charges" boolean,
+  "status" text,
+  "requested_by" bigint,
+  "requested_at" timestamptz,
+  "decided_by" bigint,
+  "decided_at" timestamptz,
+  "decision_note" text,
+  "refund_amount" numeric(14,2),
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
 CREATE TABLE "billing"."credit_notes" (
   "id" bigserial PRIMARY KEY,
   "cn_no" text,
@@ -1123,6 +1285,30 @@ CREATE TABLE "billing"."cashier_sessions" (
   "variance" numeric(14,2),
   "status" text,
   "notes" text,
+  "is_deleted" boolean NOT NULL DEFAULT false,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" bigint,
+  "updated_by" bigint
+);
+CREATE TABLE "billing"."day_closes" (
+  "id" bigserial PRIMARY KEY,
+  "close_date" date,
+  "status" text,
+  "cash_total" numeric(14,2),
+  "card_total" numeric(14,2),
+  "bank_total" numeric(14,2),
+  "online_total" numeric(14,2),
+  "refund_total" numeric(14,2),
+  "net_total" numeric(14,2),
+  "invoices_count" integer,
+  "payments_count" integer,
+  "counted_cash" numeric(14,2),
+  "notes" text,
+  "closed_by" bigint,
+  "closed_at" timestamptz,
+  "reopened_by" bigint,
+  "reopen_reason" text,
   "is_deleted" boolean NOT NULL DEFAULT false,
   "created_at" timestamptz NOT NULL DEFAULT now(),
   "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -1649,6 +1835,8 @@ ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_department_id" FOREI
 ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_policy_id" FOREIGN KEY ("policy_id") REFERENCES "insurance"."policy_members"("id");
 ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_corporate_id" FOREIGN KEY ("corporate_id") REFERENCES "insurance"."corporate_accounts"("id");
 ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_appointment_id" FOREIGN KEY ("appointment_id") REFERENCES "scheduling"."appointments"("id");
+ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_cancelled_by" FOREIGN KEY ("cancelled_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "scheduling"."visits" ADD CONSTRAINT "fk_visits_discount_by" FOREIGN KEY ("discount_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "clinical"."vitals" ADD CONSTRAINT "fk_vitals_visit_id" FOREIGN KEY ("visit_id") REFERENCES "scheduling"."visits"("id");
 ALTER TABLE "clinical"."vitals" ADD CONSTRAINT "fk_vitals_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
 ALTER TABLE "clinical"."nursing_notes" ADD CONSTRAINT "fk_nursing_notes_visit_id" FOREIGN KEY ("visit_id") REFERENCES "scheduling"."visits"("id");
@@ -1673,6 +1861,21 @@ ALTER TABLE "clinical"."certificates" ADD CONSTRAINT "fk_certificates_patient_id
 ALTER TABLE "clinical"."certificates" ADD CONSTRAINT "fk_certificates_issued_by" FOREIGN KEY ("issued_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "clinical"."referrals" ADD CONSTRAINT "fk_referrals_visit_id" FOREIGN KEY ("visit_id") REFERENCES "scheduling"."visits"("id");
 ALTER TABLE "clinical"."referrals" ADD CONSTRAINT "fk_referrals_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
+ALTER TABLE "dental"."dental_chart_entries" ADD CONSTRAINT "fk_dental_chart_entries_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
+ALTER TABLE "dental"."dental_chart_entries" ADD CONSTRAINT "fk_dental_chart_entries_visit_id" FOREIGN KEY ("visit_id") REFERENCES "scheduling"."visits"("id");
+ALTER TABLE "dental"."dental_chart_entries" ADD CONSTRAINT "fk_dental_chart_entries_recorded_by" FOREIGN KEY ("recorded_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "dental"."dental_treatment_plans" ADD CONSTRAINT "fk_dental_treatment_plans_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
+ALTER TABLE "dental"."dental_treatment_plans" ADD CONSTRAINT "fk_dental_treatment_plans_doctor_id" FOREIGN KEY ("doctor_id") REFERENCES "auth"."users"("id");
+ALTER TABLE "dental"."dental_plan_items" ADD CONSTRAINT "fk_dental_plan_items_plan_id" FOREIGN KEY ("plan_id") REFERENCES "dental"."dental_treatment_plans"("id");
+ALTER TABLE "dental"."dental_plan_items" ADD CONSTRAINT "fk_dental_plan_items_service_id" FOREIGN KEY ("service_id") REFERENCES "billing"."services"("id");
+ALTER TABLE "dental"."dental_plan_items" ADD CONSTRAINT "fk_dental_plan_items_done_visit_id" FOREIGN KEY ("done_visit_id") REFERENCES "scheduling"."visits"("id");
+ALTER TABLE "clinical"."vaccine_schedule" ADD CONSTRAINT "fk_vaccine_schedule_vaccine_id" FOREIGN KEY ("vaccine_id") REFERENCES "clinical"."vaccines"("id");
+ALTER TABLE "clinical"."immunizations" ADD CONSTRAINT "fk_immunizations_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
+ALTER TABLE "clinical"."immunizations" ADD CONSTRAINT "fk_immunizations_vaccine_id" FOREIGN KEY ("vaccine_id") REFERENCES "clinical"."vaccines"("id");
+ALTER TABLE "clinical"."immunizations" ADD CONSTRAINT "fk_immunizations_visit_id" FOREIGN KEY ("visit_id") REFERENCES "scheduling"."visits"("id");
+ALTER TABLE "clinical"."immunizations" ADD CONSTRAINT "fk_immunizations_recorded_by" FOREIGN KEY ("recorded_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "clinical"."growth_measurements" ADD CONSTRAINT "fk_growth_measurements_patient_id" FOREIGN KEY ("patient_id") REFERENCES "mpi"."patients"("id");
+ALTER TABLE "clinical"."growth_measurements" ADD CONSTRAINT "fk_growth_measurements_recorded_by" FOREIGN KEY ("recorded_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "lab"."lab_tests" ADD CONSTRAINT "fk_lab_tests_service_id" FOREIGN KEY ("service_id") REFERENCES "billing"."services"("id");
 ALTER TABLE "lab"."lab_tests" ADD CONSTRAINT "fk_lab_tests_outsourced_lab_id" FOREIGN KEY ("outsourced_lab_id") REFERENCES "lab"."outsourced_labs"("id");
 ALTER TABLE "lab"."lab_panel_tests" ADD CONSTRAINT "fk_lab_panel_tests_panel_id" FOREIGN KEY ("panel_id") REFERENCES "lab"."lab_panels"("id");
@@ -1742,6 +1945,7 @@ ALTER TABLE "inventory"."stock_transfers" ADD CONSTRAINT "fk_stock_transfers_fro
 ALTER TABLE "inventory"."stock_transfers" ADD CONSTRAINT "fk_stock_transfers_to_store_id" FOREIGN KEY ("to_store_id") REFERENCES "inventory"."stores"("id");
 ALTER TABLE "inventory"."stock_transfers" ADD CONSTRAINT "fk_stock_transfers_batch_id" FOREIGN KEY ("batch_id") REFERENCES "inventory"."stock_batches"("id");
 ALTER TABLE "billing"."services" ADD CONSTRAINT "fk_services_department_id" FOREIGN KEY ("department_id") REFERENCES "admin"."departments"("id");
+ALTER TABLE "billing"."doctor_fees" ADD CONSTRAINT "fk_doctor_fees_doctor_id" FOREIGN KEY ("doctor_id") REFERENCES "auth"."users"("id");
 ALTER TABLE "billing"."price_lists" ADD CONSTRAINT "fk_price_lists_payer_id" FOREIGN KEY ("payer_id") REFERENCES "insurance"."payers"("id");
 ALTER TABLE "billing"."price_lists" ADD CONSTRAINT "fk_price_lists_corporate_id" FOREIGN KEY ("corporate_id") REFERENCES "insurance"."corporate_accounts"("id");
 ALTER TABLE "billing"."price_list_items" ADD CONSTRAINT "fk_price_list_items_price_list_id" FOREIGN KEY ("price_list_id") REFERENCES "billing"."price_lists"("id");
@@ -1765,8 +1969,13 @@ ALTER TABLE "billing"."deposits" ADD CONSTRAINT "fk_deposits_patient_id" FOREIGN
 ALTER TABLE "billing"."refunds" ADD CONSTRAINT "fk_refunds_invoice_id" FOREIGN KEY ("invoice_id") REFERENCES "billing"."invoices"("id");
 ALTER TABLE "billing"."refunds" ADD CONSTRAINT "fk_refunds_requested_by" FOREIGN KEY ("requested_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "billing"."refunds" ADD CONSTRAINT "fk_refunds_approved_by" FOREIGN KEY ("approved_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "billing"."bill_cancel_requests" ADD CONSTRAINT "fk_bill_cancel_requests_invoice_id" FOREIGN KEY ("invoice_id") REFERENCES "billing"."invoices"("id");
+ALTER TABLE "billing"."bill_cancel_requests" ADD CONSTRAINT "fk_bill_cancel_requests_requested_by" FOREIGN KEY ("requested_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "billing"."bill_cancel_requests" ADD CONSTRAINT "fk_bill_cancel_requests_decided_by" FOREIGN KEY ("decided_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "billing"."credit_notes" ADD CONSTRAINT "fk_credit_notes_invoice_id" FOREIGN KEY ("invoice_id") REFERENCES "billing"."invoices"("id");
 ALTER TABLE "billing"."cashier_sessions" ADD CONSTRAINT "fk_cashier_sessions_user_id" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id");
+ALTER TABLE "billing"."day_closes" ADD CONSTRAINT "fk_day_closes_closed_by" FOREIGN KEY ("closed_by") REFERENCES "auth"."users"("id");
+ALTER TABLE "billing"."day_closes" ADD CONSTRAINT "fk_day_closes_reopened_by" FOREIGN KEY ("reopened_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "billing"."discount_approvals" ADD CONSTRAINT "fk_discount_approvals_invoice_id" FOREIGN KEY ("invoice_id") REFERENCES "billing"."invoices"("id");
 ALTER TABLE "billing"."discount_approvals" ADD CONSTRAINT "fk_discount_approvals_requested_by" FOREIGN KEY ("requested_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "billing"."discount_approvals" ADD CONSTRAINT "fk_discount_approvals_approved_by" FOREIGN KEY ("approved_by") REFERENCES "auth"."users"("id");
@@ -1824,30 +2033,48 @@ ALTER TABLE "assets"."equipment" ADD CONSTRAINT "fk_equipment_department_id" FOR
 ALTER TABLE "assets"."maintenance_tickets" ADD CONSTRAINT "fk_maintenance_tickets_equipment_id" FOREIGN KEY ("equipment_id") REFERENCES "assets"."equipment"("id");
 ALTER TABLE "assets"."maintenance_tickets" ADD CONSTRAINT "fk_maintenance_tickets_reported_by" FOREIGN KEY ("reported_by") REFERENCES "auth"."users"("id");
 ALTER TABLE "auth"."role_permissions" ADD CONSTRAINT "fk_role_permissions_role" FOREIGN KEY ("role_id") REFERENCES "auth"."roles"("id") ON DELETE CASCADE;
+CREATE INDEX "tg_branches_name" ON "admin"."branches" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_branches_code" ON "admin"."branches" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
 CREATE INDEX "ix_branches_created" ON "admin"."branches" ("created_at");
+CREATE INDEX "tg_departments_name" ON "admin"."departments" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_departments_code" ON "admin"."departments" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
 CREATE INDEX "ix_departments_created" ON "admin"."departments" ("created_at");
+CREATE INDEX "tg_specialities_name" ON "admin"."specialities" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_specialities_name" ON "admin"."specialities" ("name") WHERE "is_deleted" = false AND "name" IS NOT NULL;
 CREATE INDEX "ix_specialities_created" ON "admin"."specialities" ("created_at");
+CREATE INDEX "tg_nationalities_name" ON "admin"."nationalities" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_nationalities_name" ON "admin"."nationalities" ("name") WHERE "is_deleted" = false AND "name" IS NOT NULL;
 CREATE INDEX "ix_nationalities_created" ON "admin"."nationalities" ("created_at");
+CREATE INDEX "tg_templates_name" ON "admin"."templates" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_templates_created" ON "admin"."templates" ("created_at");
+CREATE INDEX "tg_integration_settings_name" ON "admin"."integration_settings" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_integration_settings_created" ON "admin"."integration_settings" ("created_at");
+CREATE INDEX "tg_integration_logs_integration" ON "admin"."integration_logs" USING gin (("integration"::text) gin_trgm_ops);
+CREATE INDEX "tg_integration_logs_reference" ON "admin"."integration_logs" USING gin (("reference"::text) gin_trgm_ops);
 CREATE INDEX "ix_integration_logs_created" ON "admin"."integration_logs" ("created_at");
+CREATE INDEX "tg_audit_log_username" ON "admin"."audit_log" USING gin (("username"::text) gin_trgm_ops);
+CREATE INDEX "tg_audit_log_resource" ON "admin"."audit_log" USING gin (("resource"::text) gin_trgm_ops);
 CREATE INDEX "ix_audit_log_created" ON "admin"."audit_log" ("created_at");
+CREATE INDEX "tg_settings_key" ON "admin"."settings" USING gin (("key"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_settings_key" ON "admin"."settings" ("key") WHERE "is_deleted" = false AND "key" IS NOT NULL;
 CREATE INDEX "ix_settings_created" ON "admin"."settings" ("created_at");
+CREATE INDEX "tg_roles_name" ON "auth"."roles" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_roles_name" ON "auth"."roles" ("name") WHERE "is_deleted" = false AND "name" IS NOT NULL;
 CREATE INDEX "ix_roles_created" ON "auth"."roles" ("created_at");
+CREATE INDEX "tg_users_username" ON "auth"."users" USING gin (("username"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_users_username" ON "auth"."users" ("username") WHERE "is_deleted" = false AND "username" IS NOT NULL;
+CREATE INDEX "tg_users_full_name" ON "auth"."users" USING gin (("full_name"::text) gin_trgm_ops);
 CREATE INDEX "ix_users_role_id" ON "auth"."users" ("role_id");
 CREATE INDEX "ix_users_speciality_id" ON "auth"."users" ("speciality_id");
 CREATE INDEX "ix_users_department_id" ON "auth"."users" ("department_id");
 CREATE INDEX "ix_users_patient_id" ON "auth"."users" ("patient_id");
 CREATE INDEX "ix_users_created" ON "auth"."users" ("created_at");
+CREATE INDEX "tg_patients_mrn" ON "mpi"."patients" USING gin (("mrn"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_patients_mrn" ON "mpi"."patients" ("mrn") WHERE "is_deleted" = false AND "mrn" IS NOT NULL;
+CREATE INDEX "tg_patients_qid" ON "mpi"."patients" USING gin (("qid"::text) gin_trgm_ops);
+CREATE INDEX "tg_patients_full_name" ON "mpi"."patients" USING gin (("full_name"::text) gin_trgm_ops);
 CREATE INDEX "ix_patients_nationality_id" ON "mpi"."patients" ("nationality_id");
+CREATE INDEX "tg_patients_phone" ON "mpi"."patients" USING gin (("phone"::text) gin_trgm_ops);
 CREATE INDEX "ix_patients_employer_id" ON "mpi"."patients" ("employer_id");
 CREATE INDEX "ix_patients_created" ON "mpi"."patients" ("created_at");
 CREATE INDEX "ix_patient_family_patient_id" ON "mpi"."patient_family" ("patient_id");
@@ -1861,11 +2088,13 @@ CREATE INDEX "ix_consents_patient_id" ON "mpi"."consents" ("patient_id");
 CREATE INDEX "ix_consents_created" ON "mpi"."consents" ("created_at");
 CREATE INDEX "ix_doctor_schedules_doctor_id" ON "scheduling"."doctor_schedules" ("doctor_id");
 CREATE INDEX "ix_doctor_schedules_created" ON "scheduling"."doctor_schedules" ("created_at");
+CREATE INDEX "tg_appointments_appt_no" ON "scheduling"."appointments" USING gin (("appt_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_appointments_appt_no" ON "scheduling"."appointments" ("appt_no") WHERE "is_deleted" = false AND "appt_no" IS NOT NULL;
 CREATE INDEX "ix_appointments_patient_id" ON "scheduling"."appointments" ("patient_id");
 CREATE INDEX "ix_appointments_doctor_id" ON "scheduling"."appointments" ("doctor_id");
 CREATE INDEX "ix_appointments_department_id" ON "scheduling"."appointments" ("department_id");
 CREATE INDEX "ix_appointments_created" ON "scheduling"."appointments" ("created_at");
+CREATE INDEX "tg_visits_visit_no" ON "scheduling"."visits" USING gin (("visit_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_visits_visit_no" ON "scheduling"."visits" ("visit_no") WHERE "is_deleted" = false AND "visit_no" IS NOT NULL;
 CREATE INDEX "ix_visits_patient_id" ON "scheduling"."visits" ("patient_id");
 CREATE INDEX "ix_visits_doctor_id" ON "scheduling"."visits" ("doctor_id");
@@ -1873,6 +2102,8 @@ CREATE INDEX "ix_visits_department_id" ON "scheduling"."visits" ("department_id"
 CREATE INDEX "ix_visits_policy_id" ON "scheduling"."visits" ("policy_id");
 CREATE INDEX "ix_visits_corporate_id" ON "scheduling"."visits" ("corporate_id");
 CREATE INDEX "ix_visits_appointment_id" ON "scheduling"."visits" ("appointment_id");
+CREATE INDEX "ix_visits_cancelled_by" ON "scheduling"."visits" ("cancelled_by");
+CREATE INDEX "ix_visits_discount_by" ON "scheduling"."visits" ("discount_by");
 CREATE INDEX "ix_visits_created" ON "scheduling"."visits" ("created_at");
 CREATE INDEX "ix_vitals_visit_id" ON "clinical"."vitals" ("visit_id");
 CREATE INDEX "ix_vitals_patient_id" ON "clinical"."vitals" ("patient_id");
@@ -1880,7 +2111,9 @@ CREATE INDEX "ix_vitals_created" ON "clinical"."vitals" ("created_at");
 CREATE INDEX "ix_nursing_notes_visit_id" ON "clinical"."nursing_notes" ("visit_id");
 CREATE INDEX "ix_nursing_notes_patient_id" ON "clinical"."nursing_notes" ("patient_id");
 CREATE INDEX "ix_nursing_notes_created" ON "clinical"."nursing_notes" ("created_at");
+CREATE INDEX "tg_diagnosis_codes_code" ON "clinical"."diagnosis_codes" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_diagnosis_codes_code" ON "clinical"."diagnosis_codes" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_diagnosis_codes_description" ON "clinical"."diagnosis_codes" USING gin (("description"::text) gin_trgm_ops);
 CREATE INDEX "ix_diagnosis_codes_created" ON "clinical"."diagnosis_codes" ("created_at");
 CREATE INDEX "ix_encounters_visit_id" ON "clinical"."encounters" ("visit_id");
 CREATE UNIQUE INDEX "ux_encounters_visit_id" ON "clinical"."encounters" ("visit_id") WHERE "is_deleted" = false AND "visit_id" IS NOT NULL;
@@ -1891,6 +2124,7 @@ CREATE INDEX "ix_diagnoses_visit_id" ON "clinical"."diagnoses" ("visit_id");
 CREATE INDEX "ix_diagnoses_patient_id" ON "clinical"."diagnoses" ("patient_id");
 CREATE INDEX "ix_diagnoses_code_id" ON "clinical"."diagnoses" ("code_id");
 CREATE INDEX "ix_diagnoses_created" ON "clinical"."diagnoses" ("created_at");
+CREATE INDEX "tg_prescriptions_rx_no" ON "clinical"."prescriptions" USING gin (("rx_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_prescriptions_rx_no" ON "clinical"."prescriptions" ("rx_no") WHERE "is_deleted" = false AND "rx_no" IS NOT NULL;
 CREATE INDEX "ix_prescriptions_visit_id" ON "clinical"."prescriptions" ("visit_id");
 CREATE INDEX "ix_prescriptions_patient_id" ON "clinical"."prescriptions" ("patient_id");
@@ -1911,15 +2145,49 @@ CREATE INDEX "ix_certificates_created" ON "clinical"."certificates" ("created_at
 CREATE INDEX "ix_referrals_visit_id" ON "clinical"."referrals" ("visit_id");
 CREATE INDEX "ix_referrals_patient_id" ON "clinical"."referrals" ("patient_id");
 CREATE INDEX "ix_referrals_created" ON "clinical"."referrals" ("created_at");
+CREATE INDEX "ix_dental_chart_entries_patient_id" ON "dental"."dental_chart_entries" ("patient_id");
+CREATE INDEX "ix_dental_chart_entries_visit_id" ON "dental"."dental_chart_entries" ("visit_id");
+CREATE INDEX "tg_dental_chart_entries_tooth_no" ON "dental"."dental_chart_entries" USING gin (("tooth_no"::text) gin_trgm_ops);
+CREATE INDEX "ix_dental_chart_entries_recorded_by" ON "dental"."dental_chart_entries" ("recorded_by");
+CREATE INDEX "ix_dental_chart_entries_created" ON "dental"."dental_chart_entries" ("created_at");
+CREATE INDEX "tg_dental_treatment_plans_plan_no" ON "dental"."dental_treatment_plans" USING gin (("plan_no"::text) gin_trgm_ops);
+CREATE UNIQUE INDEX "ux_dental_treatment_plans_plan_no" ON "dental"."dental_treatment_plans" ("plan_no") WHERE "is_deleted" = false AND "plan_no" IS NOT NULL;
+CREATE INDEX "ix_dental_treatment_plans_patient_id" ON "dental"."dental_treatment_plans" ("patient_id");
+CREATE INDEX "ix_dental_treatment_plans_doctor_id" ON "dental"."dental_treatment_plans" ("doctor_id");
+CREATE INDEX "ix_dental_treatment_plans_created" ON "dental"."dental_treatment_plans" ("created_at");
+CREATE INDEX "ix_dental_plan_items_plan_id" ON "dental"."dental_plan_items" ("plan_id");
+CREATE INDEX "ix_dental_plan_items_service_id" ON "dental"."dental_plan_items" ("service_id");
+CREATE INDEX "ix_dental_plan_items_done_visit_id" ON "dental"."dental_plan_items" ("done_visit_id");
+CREATE INDEX "ix_dental_plan_items_created" ON "dental"."dental_plan_items" ("created_at");
+CREATE INDEX "tg_vaccines_code" ON "clinical"."vaccines" USING gin (("code"::text) gin_trgm_ops);
+CREATE UNIQUE INDEX "ux_vaccines_code" ON "clinical"."vaccines" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_vaccines_name" ON "clinical"."vaccines" USING gin (("name"::text) gin_trgm_ops);
+CREATE INDEX "tg_vaccines_protects_against" ON "clinical"."vaccines" USING gin (("protects_against"::text) gin_trgm_ops);
+CREATE INDEX "ix_vaccines_created" ON "clinical"."vaccines" ("created_at");
+CREATE INDEX "ix_vaccine_schedule_vaccine_id" ON "clinical"."vaccine_schedule" ("vaccine_id");
+CREATE INDEX "ix_vaccine_schedule_created" ON "clinical"."vaccine_schedule" ("created_at");
+CREATE INDEX "ix_immunizations_patient_id" ON "clinical"."immunizations" ("patient_id");
+CREATE INDEX "ix_immunizations_vaccine_id" ON "clinical"."immunizations" ("vaccine_id");
+CREATE INDEX "ix_immunizations_visit_id" ON "clinical"."immunizations" ("visit_id");
+CREATE INDEX "ix_immunizations_recorded_by" ON "clinical"."immunizations" ("recorded_by");
+CREATE INDEX "ix_immunizations_created" ON "clinical"."immunizations" ("created_at");
+CREATE INDEX "ix_growth_measurements_patient_id" ON "clinical"."growth_measurements" ("patient_id");
+CREATE INDEX "ix_growth_measurements_recorded_by" ON "clinical"."growth_measurements" ("recorded_by");
+CREATE INDEX "ix_growth_measurements_created" ON "clinical"."growth_measurements" ("created_at");
+CREATE INDEX "tg_outsourced_labs_name" ON "lab"."outsourced_labs" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_outsourced_labs_created" ON "lab"."outsourced_labs" ("created_at");
+CREATE INDEX "tg_lab_tests_code" ON "lab"."lab_tests" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_lab_tests_code" ON "lab"."lab_tests" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_lab_tests_name" ON "lab"."lab_tests" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_lab_tests_service_id" ON "lab"."lab_tests" ("service_id");
 CREATE INDEX "ix_lab_tests_outsourced_lab_id" ON "lab"."lab_tests" ("outsourced_lab_id");
 CREATE INDEX "ix_lab_tests_created" ON "lab"."lab_tests" ("created_at");
+CREATE INDEX "tg_lab_panels_name" ON "lab"."lab_panels" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_lab_panels_created" ON "lab"."lab_panels" ("created_at");
 CREATE INDEX "ix_lab_panel_tests_panel_id" ON "lab"."lab_panel_tests" ("panel_id");
 CREATE INDEX "ix_lab_panel_tests_test_id" ON "lab"."lab_panel_tests" ("test_id");
 CREATE INDEX "ix_lab_panel_tests_created" ON "lab"."lab_panel_tests" ("created_at");
+CREATE INDEX "tg_lab_orders_order_no" ON "lab"."lab_orders" USING gin (("order_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_lab_orders_order_no" ON "lab"."lab_orders" ("order_no") WHERE "is_deleted" = false AND "order_no" IS NOT NULL;
 CREATE INDEX "ix_lab_orders_visit_id" ON "lab"."lab_orders" ("visit_id");
 CREATE INDEX "ix_lab_orders_patient_id" ON "lab"."lab_orders" ("patient_id");
@@ -1931,14 +2199,18 @@ CREATE INDEX "ix_lab_order_items_resulted_by" ON "lab"."lab_order_items" ("resul
 CREATE INDEX "ix_lab_order_items_validated_by" ON "lab"."lab_order_items" ("validated_by");
 CREATE INDEX "ix_lab_order_items_created" ON "lab"."lab_order_items" ("created_at");
 CREATE INDEX "ix_specimens_order_id" ON "lab"."specimens" ("order_id");
+CREATE INDEX "tg_specimens_barcode" ON "lab"."specimens" USING gin (("barcode"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_specimens_barcode" ON "lab"."specimens" ("barcode") WHERE "is_deleted" = false AND "barcode" IS NOT NULL;
 CREATE INDEX "ix_specimens_collected_by" ON "lab"."specimens" ("collected_by");
 CREATE INDEX "ix_specimens_created" ON "lab"."specimens" ("created_at");
 CREATE INDEX "ix_qc_runs_test_id" ON "lab"."qc_runs" ("test_id");
 CREATE INDEX "ix_qc_runs_created" ON "lab"."qc_runs" ("created_at");
+CREATE INDEX "tg_analyzers_name" ON "lab"."analyzers" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_analyzers_created" ON "lab"."analyzers" ("created_at");
+CREATE INDEX "tg_imaging_modalities_name" ON "radiology"."imaging_modalities" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_imaging_modalities_code" ON "radiology"."imaging_modalities" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
 CREATE INDEX "ix_imaging_modalities_created" ON "radiology"."imaging_modalities" ("created_at");
+CREATE INDEX "tg_imaging_orders_order_no" ON "radiology"."imaging_orders" USING gin (("order_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_imaging_orders_order_no" ON "radiology"."imaging_orders" ("order_no") WHERE "is_deleted" = false AND "order_no" IS NOT NULL;
 CREATE INDEX "ix_imaging_orders_visit_id" ON "radiology"."imaging_orders" ("visit_id");
 CREATE INDEX "ix_imaging_orders_patient_id" ON "radiology"."imaging_orders" ("patient_id");
@@ -1949,11 +2221,15 @@ CREATE INDEX "ix_imaging_orders_created" ON "radiology"."imaging_orders" ("creat
 CREATE INDEX "ix_imaging_reports_order_id" ON "radiology"."imaging_reports" ("order_id");
 CREATE INDEX "ix_imaging_reports_reported_by" ON "radiology"."imaging_reports" ("reported_by");
 CREATE INDEX "ix_imaging_reports_created" ON "radiology"."imaging_reports" ("created_at");
+CREATE INDEX "tg_drugs_code" ON "pharmacy"."drugs" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_drugs_code" ON "pharmacy"."drugs" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_drugs_generic_name" ON "pharmacy"."drugs" USING gin (("generic_name"::text) gin_trgm_ops);
+CREATE INDEX "tg_drugs_brand_name" ON "pharmacy"."drugs" USING gin (("brand_name"::text) gin_trgm_ops);
 CREATE INDEX "ix_drugs_created" ON "pharmacy"."drugs" ("created_at");
 CREATE INDEX "ix_drug_interactions_drug_a_id" ON "pharmacy"."drug_interactions" ("drug_a_id");
 CREATE INDEX "ix_drug_interactions_drug_b_id" ON "pharmacy"."drug_interactions" ("drug_b_id");
 CREATE INDEX "ix_drug_interactions_created" ON "pharmacy"."drug_interactions" ("created_at");
+CREATE INDEX "tg_pharmacy_dispenses_dispense_no" ON "pharmacy"."pharmacy_dispenses" USING gin (("dispense_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_pharmacy_dispenses_dispense_no" ON "pharmacy"."pharmacy_dispenses" ("dispense_no") WHERE "is_deleted" = false AND "dispense_no" IS NOT NULL;
 CREATE INDEX "ix_pharmacy_dispenses_visit_id" ON "pharmacy"."pharmacy_dispenses" ("visit_id");
 CREATE INDEX "ix_pharmacy_dispenses_prescription_id" ON "pharmacy"."pharmacy_dispenses" ("prescription_id");
@@ -1970,6 +2246,7 @@ CREATE INDEX "ix_controlled_register_patient_id" ON "pharmacy"."controlled_regis
 CREATE INDEX "ix_controlled_register_prescription_id" ON "pharmacy"."controlled_register" ("prescription_id");
 CREATE INDEX "ix_controlled_register_performed_by" ON "pharmacy"."controlled_register" ("performed_by");
 CREATE INDEX "ix_controlled_register_created" ON "pharmacy"."controlled_register" ("created_at");
+CREATE INDEX "tg_otc_sales_receipt_no" ON "pharmacy"."otc_sales" USING gin (("receipt_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_otc_sales_receipt_no" ON "pharmacy"."otc_sales" ("receipt_no") WHERE "is_deleted" = false AND "receipt_no" IS NOT NULL;
 CREATE INDEX "ix_otc_sales_patient_id" ON "pharmacy"."otc_sales" ("patient_id");
 CREATE INDEX "ix_otc_sales_sold_by" ON "pharmacy"."otc_sales" ("sold_by");
@@ -1978,20 +2255,27 @@ CREATE INDEX "ix_otc_sale_items_sale_id" ON "pharmacy"."otc_sale_items" ("sale_i
 CREATE INDEX "ix_otc_sale_items_drug_id" ON "pharmacy"."otc_sale_items" ("drug_id");
 CREATE INDEX "ix_otc_sale_items_batch_id" ON "pharmacy"."otc_sale_items" ("batch_id");
 CREATE INDEX "ix_otc_sale_items_created" ON "pharmacy"."otc_sale_items" ("created_at");
+CREATE INDEX "tg_stores_name" ON "inventory"."stores" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_stores_created" ON "inventory"."stores" ("created_at");
+CREATE INDEX "tg_items_code" ON "inventory"."items" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_items_code" ON "inventory"."items" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_items_name" ON "inventory"."items" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_items_created" ON "inventory"."items" ("created_at");
+CREATE INDEX "tg_suppliers_name" ON "inventory"."suppliers" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_suppliers_created" ON "inventory"."suppliers" ("created_at");
 CREATE INDEX "ix_stock_batches_store_id" ON "inventory"."stock_batches" ("store_id");
 CREATE INDEX "ix_stock_batches_drug_id" ON "inventory"."stock_batches" ("drug_id");
 CREATE INDEX "ix_stock_batches_item_id" ON "inventory"."stock_batches" ("item_id");
+CREATE INDEX "tg_stock_batches_batch_no" ON "inventory"."stock_batches" USING gin (("batch_no"::text) gin_trgm_ops);
 CREATE INDEX "ix_stock_batches_created" ON "inventory"."stock_batches" ("created_at");
 CREATE INDEX "ix_stock_ledger_store_id" ON "inventory"."stock_ledger" ("store_id");
 CREATE INDEX "ix_stock_ledger_drug_id" ON "inventory"."stock_ledger" ("drug_id");
 CREATE INDEX "ix_stock_ledger_item_id" ON "inventory"."stock_ledger" ("item_id");
 CREATE INDEX "ix_stock_ledger_batch_id" ON "inventory"."stock_ledger" ("batch_id");
+CREATE INDEX "tg_stock_ledger_ref_no" ON "inventory"."stock_ledger" USING gin (("ref_no"::text) gin_trgm_ops);
 CREATE INDEX "ix_stock_ledger_moved_by" ON "inventory"."stock_ledger" ("moved_by");
 CREATE INDEX "ix_stock_ledger_created" ON "inventory"."stock_ledger" ("created_at");
+CREATE INDEX "tg_requisitions_req_no" ON "inventory"."requisitions" USING gin (("req_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_requisitions_req_no" ON "inventory"."requisitions" ("req_no") WHERE "is_deleted" = false AND "req_no" IS NOT NULL;
 CREATE INDEX "ix_requisitions_store_id" ON "inventory"."requisitions" ("store_id");
 CREATE INDEX "ix_requisitions_requested_by" ON "inventory"."requisitions" ("requested_by");
@@ -2000,6 +2284,7 @@ CREATE INDEX "ix_requisition_items_requisition_id" ON "inventory"."requisition_i
 CREATE INDEX "ix_requisition_items_drug_id" ON "inventory"."requisition_items" ("drug_id");
 CREATE INDEX "ix_requisition_items_item_id" ON "inventory"."requisition_items" ("item_id");
 CREATE INDEX "ix_requisition_items_created" ON "inventory"."requisition_items" ("created_at");
+CREATE INDEX "tg_purchase_orders_po_no" ON "inventory"."purchase_orders" USING gin (("po_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_purchase_orders_po_no" ON "inventory"."purchase_orders" ("po_no") WHERE "is_deleted" = false AND "po_no" IS NOT NULL;
 CREATE INDEX "ix_purchase_orders_supplier_id" ON "inventory"."purchase_orders" ("supplier_id");
 CREATE INDEX "ix_purchase_orders_created" ON "inventory"."purchase_orders" ("created_at");
@@ -2007,6 +2292,7 @@ CREATE INDEX "ix_po_items_po_id" ON "inventory"."po_items" ("po_id");
 CREATE INDEX "ix_po_items_drug_id" ON "inventory"."po_items" ("drug_id");
 CREATE INDEX "ix_po_items_item_id" ON "inventory"."po_items" ("item_id");
 CREATE INDEX "ix_po_items_created" ON "inventory"."po_items" ("created_at");
+CREATE INDEX "tg_grns_grn_no" ON "inventory"."grns" USING gin (("grn_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_grns_grn_no" ON "inventory"."grns" ("grn_no") WHERE "is_deleted" = false AND "grn_no" IS NOT NULL;
 CREATE INDEX "ix_grns_po_id" ON "inventory"."grns" ("po_id");
 CREATE INDEX "ix_grns_supplier_id" ON "inventory"."grns" ("supplier_id");
@@ -2016,24 +2302,32 @@ CREATE INDEX "ix_grn_items_grn_id" ON "inventory"."grn_items" ("grn_id");
 CREATE INDEX "ix_grn_items_drug_id" ON "inventory"."grn_items" ("drug_id");
 CREATE INDEX "ix_grn_items_item_id" ON "inventory"."grn_items" ("item_id");
 CREATE INDEX "ix_grn_items_created" ON "inventory"."grn_items" ("created_at");
+CREATE INDEX "tg_stock_adjustments_adj_no" ON "inventory"."stock_adjustments" USING gin (("adj_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_stock_adjustments_adj_no" ON "inventory"."stock_adjustments" ("adj_no") WHERE "is_deleted" = false AND "adj_no" IS NOT NULL;
 CREATE INDEX "ix_stock_adjustments_store_id" ON "inventory"."stock_adjustments" ("store_id");
 CREATE INDEX "ix_stock_adjustments_batch_id" ON "inventory"."stock_adjustments" ("batch_id");
 CREATE INDEX "ix_stock_adjustments_created" ON "inventory"."stock_adjustments" ("created_at");
+CREATE INDEX "tg_stock_transfers_trf_no" ON "inventory"."stock_transfers" USING gin (("trf_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_stock_transfers_trf_no" ON "inventory"."stock_transfers" ("trf_no") WHERE "is_deleted" = false AND "trf_no" IS NOT NULL;
 CREATE INDEX "ix_stock_transfers_from_store_id" ON "inventory"."stock_transfers" ("from_store_id");
 CREATE INDEX "ix_stock_transfers_to_store_id" ON "inventory"."stock_transfers" ("to_store_id");
 CREATE INDEX "ix_stock_transfers_batch_id" ON "inventory"."stock_transfers" ("batch_id");
 CREATE INDEX "ix_stock_transfers_created" ON "inventory"."stock_transfers" ("created_at");
+CREATE INDEX "tg_services_code" ON "billing"."services" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_services_code" ON "billing"."services" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_services_name" ON "billing"."services" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_services_department_id" ON "billing"."services" ("department_id");
 CREATE INDEX "ix_services_created" ON "billing"."services" ("created_at");
+CREATE INDEX "ix_doctor_fees_doctor_id" ON "billing"."doctor_fees" ("doctor_id");
+CREATE INDEX "ix_doctor_fees_created" ON "billing"."doctor_fees" ("created_at");
+CREATE INDEX "tg_price_lists_name" ON "billing"."price_lists" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_price_lists_payer_id" ON "billing"."price_lists" ("payer_id");
 CREATE INDEX "ix_price_lists_corporate_id" ON "billing"."price_lists" ("corporate_id");
 CREATE INDEX "ix_price_lists_created" ON "billing"."price_lists" ("created_at");
 CREATE INDEX "ix_price_list_items_price_list_id" ON "billing"."price_list_items" ("price_list_id");
 CREATE INDEX "ix_price_list_items_service_id" ON "billing"."price_list_items" ("service_id");
 CREATE INDEX "ix_price_list_items_created" ON "billing"."price_list_items" ("created_at");
+CREATE INDEX "tg_packages_name" ON "billing"."packages" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_packages_created" ON "billing"."packages" ("created_at");
 CREATE INDEX "ix_package_items_package_id" ON "billing"."package_items" ("package_id");
 CREATE INDEX "ix_package_items_service_id" ON "billing"."package_items" ("service_id");
@@ -2043,6 +2337,7 @@ CREATE INDEX "ix_charges_patient_id" ON "billing"."charges" ("patient_id");
 CREATE INDEX "ix_charges_service_id" ON "billing"."charges" ("service_id");
 CREATE INDEX "ix_charges_invoice_id" ON "billing"."charges" ("invoice_id");
 CREATE INDEX "ix_charges_created" ON "billing"."charges" ("created_at");
+CREATE INDEX "tg_invoices_invoice_no" ON "billing"."invoices" USING gin (("invoice_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_invoices_invoice_no" ON "billing"."invoices" ("invoice_no") WHERE "is_deleted" = false AND "invoice_no" IS NOT NULL;
 CREATE INDEX "ix_invoices_visit_id" ON "billing"."invoices" ("visit_id");
 CREATE INDEX "ix_invoices_patient_id" ON "billing"."invoices" ("patient_id");
@@ -2050,6 +2345,7 @@ CREATE INDEX "ix_invoices_payer_id" ON "billing"."invoices" ("payer_id");
 CREATE INDEX "ix_invoices_policy_id" ON "billing"."invoices" ("policy_id");
 CREATE INDEX "ix_invoices_corporate_id" ON "billing"."invoices" ("corporate_id");
 CREATE INDEX "ix_invoices_created" ON "billing"."invoices" ("created_at");
+CREATE INDEX "tg_payments_receipt_no" ON "billing"."payments" USING gin (("receipt_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_payments_receipt_no" ON "billing"."payments" ("receipt_no") WHERE "is_deleted" = false AND "receipt_no" IS NOT NULL;
 CREATE INDEX "ix_payments_invoice_id" ON "billing"."payments" ("invoice_id");
 CREATE INDEX "ix_payments_patient_id" ON "billing"."payments" ("patient_id");
@@ -2058,33 +2354,50 @@ CREATE INDEX "ix_payments_session_id" ON "billing"."payments" ("session_id");
 CREATE INDEX "ix_payments_created" ON "billing"."payments" ("created_at");
 CREATE INDEX "ix_deposits_patient_id" ON "billing"."deposits" ("patient_id");
 CREATE INDEX "ix_deposits_created" ON "billing"."deposits" ("created_at");
+CREATE INDEX "tg_refunds_refund_no" ON "billing"."refunds" USING gin (("refund_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_refunds_refund_no" ON "billing"."refunds" ("refund_no") WHERE "is_deleted" = false AND "refund_no" IS NOT NULL;
 CREATE INDEX "ix_refunds_invoice_id" ON "billing"."refunds" ("invoice_id");
 CREATE INDEX "ix_refunds_requested_by" ON "billing"."refunds" ("requested_by");
 CREATE INDEX "ix_refunds_approved_by" ON "billing"."refunds" ("approved_by");
 CREATE INDEX "ix_refunds_created" ON "billing"."refunds" ("created_at");
+CREATE INDEX "tg_bill_cancel_requests_request_no" ON "billing"."bill_cancel_requests" USING gin (("request_no"::text) gin_trgm_ops);
+CREATE UNIQUE INDEX "ux_bill_cancel_requests_request_no" ON "billing"."bill_cancel_requests" ("request_no") WHERE "is_deleted" = false AND "request_no" IS NOT NULL;
+CREATE INDEX "ix_bill_cancel_requests_invoice_id" ON "billing"."bill_cancel_requests" ("invoice_id");
+CREATE INDEX "ix_bill_cancel_requests_requested_by" ON "billing"."bill_cancel_requests" ("requested_by");
+CREATE INDEX "ix_bill_cancel_requests_decided_by" ON "billing"."bill_cancel_requests" ("decided_by");
+CREATE INDEX "ix_bill_cancel_requests_created" ON "billing"."bill_cancel_requests" ("created_at");
+CREATE INDEX "tg_credit_notes_cn_no" ON "billing"."credit_notes" USING gin (("cn_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_credit_notes_cn_no" ON "billing"."credit_notes" ("cn_no") WHERE "is_deleted" = false AND "cn_no" IS NOT NULL;
 CREATE INDEX "ix_credit_notes_invoice_id" ON "billing"."credit_notes" ("invoice_id");
 CREATE INDEX "ix_credit_notes_created" ON "billing"."credit_notes" ("created_at");
 CREATE INDEX "ix_cashier_sessions_user_id" ON "billing"."cashier_sessions" ("user_id");
 CREATE INDEX "ix_cashier_sessions_created" ON "billing"."cashier_sessions" ("created_at");
+CREATE UNIQUE INDEX "ux_day_closes_close_date" ON "billing"."day_closes" ("close_date") WHERE "is_deleted" = false AND "close_date" IS NOT NULL;
+CREATE INDEX "ix_day_closes_closed_by" ON "billing"."day_closes" ("closed_by");
+CREATE INDEX "ix_day_closes_reopened_by" ON "billing"."day_closes" ("reopened_by");
+CREATE INDEX "ix_day_closes_created" ON "billing"."day_closes" ("created_at");
 CREATE INDEX "ix_discount_approvals_invoice_id" ON "billing"."discount_approvals" ("invoice_id");
 CREATE INDEX "ix_discount_approvals_requested_by" ON "billing"."discount_approvals" ("requested_by");
 CREATE INDEX "ix_discount_approvals_approved_by" ON "billing"."discount_approvals" ("approved_by");
 CREATE INDEX "ix_discount_approvals_created" ON "billing"."discount_approvals" ("created_at");
+CREATE INDEX "tg_payers_name" ON "insurance"."payers" USING gin (("name"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_payers_code" ON "insurance"."payers" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
 CREATE INDEX "ix_payers_created" ON "insurance"."payers" ("created_at");
 CREATE INDEX "ix_plans_payer_id" ON "insurance"."plans" ("payer_id");
+CREATE INDEX "tg_plans_name" ON "insurance"."plans" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_plans_created" ON "insurance"."plans" ("created_at");
 CREATE INDEX "ix_policy_members_patient_id" ON "insurance"."policy_members" ("patient_id");
 CREATE INDEX "ix_policy_members_payer_id" ON "insurance"."policy_members" ("payer_id");
 CREATE INDEX "ix_policy_members_plan_id" ON "insurance"."policy_members" ("plan_id");
+CREATE INDEX "tg_policy_members_policy_no" ON "insurance"."policy_members" USING gin (("policy_no"::text) gin_trgm_ops);
+CREATE INDEX "tg_policy_members_member_id" ON "insurance"."policy_members" USING gin (("member_id"::text) gin_trgm_ops);
 CREATE INDEX "ix_policy_members_corporate_id" ON "insurance"."policy_members" ("corporate_id");
 CREATE INDEX "ix_policy_members_created" ON "insurance"."policy_members" ("created_at");
 CREATE INDEX "ix_eligibility_checks_visit_id" ON "insurance"."eligibility_checks" ("visit_id");
 CREATE INDEX "ix_eligibility_checks_policy_id" ON "insurance"."eligibility_checks" ("policy_id");
 CREATE INDEX "ix_eligibility_checks_checked_by" ON "insurance"."eligibility_checks" ("checked_by");
 CREATE INDEX "ix_eligibility_checks_created" ON "insurance"."eligibility_checks" ("created_at");
+CREATE INDEX "tg_pre_auths_auth_no" ON "insurance"."pre_auths" USING gin (("auth_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_pre_auths_auth_no" ON "insurance"."pre_auths" ("auth_no") WHERE "is_deleted" = false AND "auth_no" IS NOT NULL;
 CREATE INDEX "ix_pre_auths_visit_id" ON "insurance"."pre_auths" ("visit_id");
 CREATE INDEX "ix_pre_auths_patient_id" ON "insurance"."pre_auths" ("patient_id");
@@ -2092,6 +2405,7 @@ CREATE INDEX "ix_pre_auths_policy_id" ON "insurance"."pre_auths" ("policy_id");
 CREATE INDEX "ix_pre_auths_service_id" ON "insurance"."pre_auths" ("service_id");
 CREATE INDEX "ix_pre_auths_requested_by" ON "insurance"."pre_auths" ("requested_by");
 CREATE INDEX "ix_pre_auths_created" ON "insurance"."pre_auths" ("created_at");
+CREATE INDEX "tg_claims_claim_no" ON "insurance"."claims" USING gin (("claim_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_claims_claim_no" ON "insurance"."claims" ("claim_no") WHERE "is_deleted" = false AND "claim_no" IS NOT NULL;
 CREATE INDEX "ix_claims_invoice_id" ON "insurance"."claims" ("invoice_id");
 CREATE INDEX "ix_claims_visit_id" ON "insurance"."claims" ("visit_id");
@@ -2104,48 +2418,61 @@ CREATE INDEX "ix_claim_lines_claim_id" ON "insurance"."claim_lines" ("claim_id")
 CREATE INDEX "ix_claim_lines_charge_id" ON "insurance"."claim_lines" ("charge_id");
 CREATE INDEX "ix_claim_lines_service_id" ON "insurance"."claim_lines" ("service_id");
 CREATE INDEX "ix_claim_lines_created" ON "insurance"."claim_lines" ("created_at");
+CREATE INDEX "tg_claim_batches_batch_no" ON "insurance"."claim_batches" USING gin (("batch_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_claim_batches_batch_no" ON "insurance"."claim_batches" ("batch_no") WHERE "is_deleted" = false AND "batch_no" IS NOT NULL;
 CREATE INDEX "ix_claim_batches_payer_id" ON "insurance"."claim_batches" ("payer_id");
 CREATE INDEX "ix_claim_batches_created" ON "insurance"."claim_batches" ("created_at");
+CREATE INDEX "tg_rejection_codes_code" ON "insurance"."rejection_codes" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_rejection_codes_code" ON "insurance"."rejection_codes" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
 CREATE INDEX "ix_rejection_codes_created" ON "insurance"."rejection_codes" ("created_at");
 CREATE INDEX "ix_rejections_claim_id" ON "insurance"."rejections" ("claim_id");
 CREATE INDEX "ix_rejections_code_id" ON "insurance"."rejections" ("code_id");
 CREATE INDEX "ix_rejections_assigned_to" ON "insurance"."rejections" ("assigned_to");
 CREATE INDEX "ix_rejections_created" ON "insurance"."rejections" ("created_at");
+CREATE INDEX "tg_remittances_remit_no" ON "insurance"."remittances" USING gin (("remit_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_remittances_remit_no" ON "insurance"."remittances" ("remit_no") WHERE "is_deleted" = false AND "remit_no" IS NOT NULL;
 CREATE INDEX "ix_remittances_payer_id" ON "insurance"."remittances" ("payer_id");
 CREATE INDEX "ix_remittances_created" ON "insurance"."remittances" ("created_at");
 CREATE INDEX "ix_remittance_lines_remittance_id" ON "insurance"."remittance_lines" ("remittance_id");
 CREATE INDEX "ix_remittance_lines_claim_id" ON "insurance"."remittance_lines" ("claim_id");
 CREATE INDEX "ix_remittance_lines_created" ON "insurance"."remittance_lines" ("created_at");
+CREATE INDEX "tg_corporate_accounts_name" ON "insurance"."corporate_accounts" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_corporate_accounts_created" ON "insurance"."corporate_accounts" ("created_at");
+CREATE INDEX "tg_guarantee_letters_gl_no" ON "insurance"."guarantee_letters" USING gin (("gl_no"::text) gin_trgm_ops);
 CREATE INDEX "ix_guarantee_letters_corporate_id" ON "insurance"."guarantee_letters" ("corporate_id");
 CREATE INDEX "ix_guarantee_letters_patient_id" ON "insurance"."guarantee_letters" ("patient_id");
 CREATE INDEX "ix_guarantee_letters_created" ON "insurance"."guarantee_letters" ("created_at");
 CREATE INDEX "ix_corporate_payments_corporate_id" ON "insurance"."corporate_payments" ("corporate_id");
 CREATE INDEX "ix_corporate_payments_created" ON "insurance"."corporate_payments" ("created_at");
+CREATE INDEX "tg_write_offs_wo_no" ON "insurance"."write_offs" USING gin (("wo_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_write_offs_wo_no" ON "insurance"."write_offs" ("wo_no") WHERE "is_deleted" = false AND "wo_no" IS NOT NULL;
 CREATE INDEX "ix_write_offs_invoice_id" ON "insurance"."write_offs" ("invoice_id");
 CREATE INDEX "ix_write_offs_claim_id" ON "insurance"."write_offs" ("claim_id");
 CREATE INDEX "ix_write_offs_approved_by" ON "insurance"."write_offs" ("approved_by");
 CREATE INDEX "ix_write_offs_created" ON "insurance"."write_offs" ("created_at");
+CREATE INDEX "tg_ledger_accounts_code" ON "finance"."ledger_accounts" USING gin (("code"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_ledger_accounts_code" ON "finance"."ledger_accounts" ("code") WHERE "is_deleted" = false AND "code" IS NOT NULL;
+CREATE INDEX "tg_ledger_accounts_name" ON "finance"."ledger_accounts" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_ledger_accounts_created" ON "finance"."ledger_accounts" ("created_at");
+CREATE INDEX "tg_journals_journal_no" ON "finance"."journals" USING gin (("journal_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_journals_journal_no" ON "finance"."journals" ("journal_no") WHERE "is_deleted" = false AND "journal_no" IS NOT NULL;
 CREATE INDEX "ix_journals_created" ON "finance"."journals" ("created_at");
 CREATE INDEX "ix_journal_lines_journal_id" ON "finance"."journal_lines" ("journal_id");
 CREATE INDEX "ix_journal_lines_account_id" ON "finance"."journal_lines" ("account_id");
 CREATE INDEX "ix_journal_lines_created" ON "finance"."journal_lines" ("created_at");
+CREATE INDEX "tg_vendor_bills_bill_ref" ON "finance"."vendor_bills" USING gin (("bill_ref"::text) gin_trgm_ops);
 CREATE INDEX "ix_vendor_bills_supplier_id" ON "finance"."vendor_bills" ("supplier_id");
 CREATE INDEX "ix_vendor_bills_grn_id" ON "finance"."vendor_bills" ("grn_id");
 CREATE INDEX "ix_vendor_bills_created" ON "finance"."vendor_bills" ("created_at");
 CREATE INDEX "ix_vendor_payments_bill_id" ON "finance"."vendor_payments" ("bill_id");
 CREATE INDEX "ix_vendor_payments_created" ON "finance"."vendor_payments" ("created_at");
+CREATE INDEX "tg_bank_accounts_name" ON "finance"."bank_accounts" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_bank_accounts_created" ON "finance"."bank_accounts" ("created_at");
 CREATE INDEX "ix_bank_statement_lines_bank_account_id" ON "finance"."bank_statement_lines" ("bank_account_id");
 CREATE INDEX "ix_bank_statement_lines_created" ON "finance"."bank_statement_lines" ("created_at");
+CREATE INDEX "tg_employees_emp_no" ON "hr"."employees" USING gin (("emp_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_employees_emp_no" ON "hr"."employees" ("emp_no") WHERE "is_deleted" = false AND "emp_no" IS NOT NULL;
+CREATE INDEX "tg_employees_full_name" ON "hr"."employees" USING gin (("full_name"::text) gin_trgm_ops);
 CREATE INDEX "ix_employees_department_id" ON "hr"."employees" ("department_id");
 CREATE INDEX "ix_employees_user_id" ON "hr"."employees" ("user_id");
 CREATE INDEX "ix_employees_created" ON "hr"."employees" ("created_at");
@@ -2163,10 +2490,32 @@ CREATE INDEX "ix_payslips_employee_id" ON "hr"."payslips" ("employee_id");
 CREATE INDEX "ix_payslips_created" ON "hr"."payslips" ("created_at");
 CREATE INDEX "ix_doctor_revenue_share_doctor_id" ON "hr"."doctor_revenue_share" ("doctor_id");
 CREATE INDEX "ix_doctor_revenue_share_created" ON "hr"."doctor_revenue_share" ("created_at");
+CREATE INDEX "tg_equipment_asset_no" ON "assets"."equipment" USING gin (("asset_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_equipment_asset_no" ON "assets"."equipment" ("asset_no") WHERE "is_deleted" = false AND "asset_no" IS NOT NULL;
+CREATE INDEX "tg_equipment_name" ON "assets"."equipment" USING gin (("name"::text) gin_trgm_ops);
 CREATE INDEX "ix_equipment_department_id" ON "assets"."equipment" ("department_id");
 CREATE INDEX "ix_equipment_created" ON "assets"."equipment" ("created_at");
+CREATE INDEX "tg_maintenance_tickets_ticket_no" ON "assets"."maintenance_tickets" USING gin (("ticket_no"::text) gin_trgm_ops);
 CREATE UNIQUE INDEX "ux_maintenance_tickets_ticket_no" ON "assets"."maintenance_tickets" ("ticket_no") WHERE "is_deleted" = false AND "ticket_no" IS NOT NULL;
 CREATE INDEX "ix_maintenance_tickets_equipment_id" ON "assets"."maintenance_tickets" ("equipment_id");
 CREATE INDEX "ix_maintenance_tickets_reported_by" ON "assets"."maintenance_tickets" ("reported_by");
 CREATE INDEX "ix_maintenance_tickets_created" ON "assets"."maintenance_tickets" ("created_at");
+ALTER TABLE "auth"."users" ADD COLUMN IF NOT EXISTS "mfa_secret" text, ADD COLUMN IF NOT EXISTS "mfa_pending" text, ADD COLUMN IF NOT EXISTS "mfa_enabled" boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS "mfa_last_step" bigint NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS "password_changed_at" timestamptz;
+CREATE TABLE IF NOT EXISTS "auth"."sessions" ("id" uuid PRIMARY KEY DEFAULT gen_random_uuid(), "user_id" bigint NOT NULL REFERENCES "auth"."users"("id") ON DELETE CASCADE, "created_at" timestamptz NOT NULL DEFAULT now(), "last_seen" timestamptz NOT NULL DEFAULT now(), "expires_at" timestamptz NOT NULL, "revoked" boolean NOT NULL DEFAULT false, "ip" text, "ua" text);
+CREATE INDEX IF NOT EXISTS "ix_sessions_user" ON "auth"."sessions" ("user_id");
+ALTER TABLE "admin"."audit_log" ADD COLUMN IF NOT EXISTS "prev_hash" text, ADD COLUMN IF NOT EXISTS "row_hash" text;
+CREATE OR REPLACE FUNCTION "admin"."audit_row_hash"(prev text, id bigint, u text, a text, r text, rid text, ip text, d text, cb bigint) RETURNS text AS $f$
+  SELECT encode(sha256(convert_to(coalesce(prev,'')||'|'||id||'|'||coalesce(u,'')||'|'||coalesce(a,'')||'|'||coalesce(r,'')||'|'||coalesce(rid,'')||'|'||coalesce(ip,'')||'|'||coalesce(d,'')||'|'||coalesce(cb::text,''),'UTF8')),'hex')
+$f$ LANGUAGE sql IMMUTABLE;
+CREATE OR REPLACE FUNCTION "admin"."audit_chain"() RETURNS trigger AS $f$
+DECLARE prev text;
+BEGIN
+  PERFORM pg_advisory_xact_lock(7771001);
+  SELECT row_hash INTO prev FROM "admin"."audit_log" WHERE row_hash IS NOT NULL ORDER BY id DESC LIMIT 1;
+  NEW.prev_hash := coalesce(prev,'GENESIS');
+  NEW.row_hash := "admin"."audit_row_hash"(NEW.prev_hash, NEW.id, NEW.username, NEW.action, NEW.resource, NEW.record_id, NEW.ip, NEW.details::text, NEW.created_by);
+  RETURN NEW;
+END $f$ LANGUAGE plpgsql;
+CREATE TRIGGER "trg_audit_chain" BEFORE INSERT ON "admin"."audit_log" FOR EACH ROW EXECUTE FUNCTION "admin"."audit_chain"();
+CREATE OR REPLACE FUNCTION "admin"."audit_immutable"() RETURNS trigger AS $f$ BEGIN RAISE EXCEPTION 'audit_log is append-only'; END $f$ LANGUAGE plpgsql;
+CREATE TRIGGER "trg_audit_immutable" BEFORE UPDATE OR DELETE ON "admin"."audit_log" FOR EACH ROW EXECUTE FUNCTION "admin"."audit_immutable"();

@@ -77,9 +77,11 @@ Access: 14 roles, permissions per resource (view/create/edit/delete) plus specia
 1. `cp .env.example .env` and fill `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `DB_PASSWORD` (`openssl rand -base64 48`), `PUBLIC_BASE_URL`, `TRUST_PROXY=1`, `MFA_REQUIRED_ROLES`.
 2. Edit the domain in `deploy/Caddyfile`, then `docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build` (automatic HTTPS).
 3. Read the generated admin password from the first start log (`docker compose logs app | grep "Demo password"`); every seeded user must change it at first login. Turn on two-factor for admins on *My account*.
-4. `cd backend && NODE_ENV=production npm run prod:check` – every line should say PASS.
-5. Schedule `deploy/backup.sh` (cron) and test a restore.
-6. Security details: `SECURITY_REPORT.md`. Tests: `npm test`, `node test/security.js`, `node test/auth.js`, `node test/scope.js`, `node test/notify.js`.
+4. `docker compose exec app node scripts/prod-check.js` – every line should say PASS (checks secrets, HTTPS, MFA, database up to date, first-login passwords, backup passphrase).
+5. Schedule `deploy/backup.sh` (cron, verified + optional off-site copy) and run `deploy/restore.sh FILE` once to prove the restore works.
+6. Monitor `GET /api/ready`. Day-to-day operations, updates, rollback and troubleshooting: **RUNBOOK.md**.
+7. Updating later is safe: the container runs an additive schema upgrade (`npm run db:upgrade`) at start; it never drops data.
+8. Security details: `SECURITY_REPORT.md`. Tests (also run by GitHub Actions on every push): `npm test`, `node test/security.js`, `node test/auth.js`, `node test/scope.js`, `node test/notify.js`, `node test/paediatrics.js`, `node test/doctor_fees.js`, `node test/tokens.js`.
 
 ## Default Qatar catalogue
 `npm run db:catalog` (also automatic on first start; `CATALOG=false` skips it) loads ~330 pharmacy items (brand names common in Qatar, controlled/narcotic flagged), ~120 lab tests with reference and critical ranges, ~50 X-ray / ultrasound / CT / MRI / mammogram / DEXA studies, ~80 consultations, procedures, vaccines and dental treatments, and ~400 common ICD-10 diagnoses. It never overwrites existing rows, so it is safe to re-run. Prices are indicative QAR defaults: review them in *Service Master* and *Drug Master* before go-live, and load the MOPH ICD-10-CM set for insurance claims. Source lists are in `backend/src/catalog/`.

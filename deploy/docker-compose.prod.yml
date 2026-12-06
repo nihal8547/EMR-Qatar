@@ -6,6 +6,7 @@ services:
       NODE_ENV: production
       TRUST_PROXY: "1"
       PUBLIC_BASE_URL: https://hms.yourcentre.qa
+      ACCESS_LOG: "true"
       MFA_REQUIRED_ROLES: "Super Admin,Accountant"
       # JWT_SECRET, DATA_ENCRYPTION_KEY, N8N_WEBHOOK_SECRET, DB password: put them in .env (never commit)
   caddy:
@@ -14,5 +15,7 @@ services:
     ports: ["80:80", "443:443"]
     volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data"]
     depends_on: [app]
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    security_opt: ["no-new-privileges:true"]
 volumes:
   caddy_data:

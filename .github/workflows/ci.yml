@@ -1,0 +1,52 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: hms, POSTGRES_PASSWORD: hms_pass, POSTGRES_DB: qatar_hms }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hms -d qatar_hms" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://hms:hms_pass@localhost:5432/qatar_hms
+      PGHOST: localhost
+      N8N_WEBHOOK_SECRET: testsecret
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - name: Schema is generated from the registry and up to date
+        run: npm run db:build && git diff --exit-code ../db/schema.sql
+      - name: Fresh database, upgrade is a no-op, then smoke + security tests
+        run: |
+          npm run db:reset
+          node src/upgrade.js
+          (node src/server.js > /tmp/api.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf localhost:4000/api/ready && break; sleep 1; done
+          npm test
+          node test/security.js
+      - name: Demo data tests
+        run: |
+          pkill -f "node src/server.js" || true
+          npm run db:reset:demo
+          (node src/server.js > /tmp/api.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf localhost:4000/api/ready && break; sleep 1; done
+          for t in auth scope notify paediatrics doctor_fees tokens audit_api; do node test/$t.js; done
+      - if: failure()
+        run: tail -50 /tmp/api.log
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run build

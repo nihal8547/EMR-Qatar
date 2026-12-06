@@ -108,7 +108,39 @@ CREATE TRIGGER "trg_audit_immutable" BEFORE UPDATE OR DELETE ON "admin"."audit_l
   return out.join('\n') + '\n';
 }
 
-module.exports = { buildDDL, sqlType };
+/**
+ * Additive, idempotent upgrade of an EXISTING database to the current registry: creates missing schemas/tables/columns/foreign keys/indexes.
+ * Never drops, renames or retypes anything. Returns { sql, tables: [new table names] } is computed by upgrade.js (needs the live catalogue).
+ */
+function buildUpgradeStatements(existingTables) {
+  const stmts = []; const newTables = [];
+  const schemas = new Set(['auth', 'admin']);
+  for (const key of reg.order) schemas.add(reg.resources[key].schema);
+  for (const s of [...schemas].sort()) stmts.push(`CREATE SCHEMA IF NOT EXISTS ${q(s)}`);
+  for (const key of reg.order) {
+    const r = reg.resources[key];
+    const exists = existingTables.has(`${r.schema}.${r.table}`);
+    if (!exists) {
+      newTables.push(`${r.schema}.${r.table}`);
+      stmts.push(`CREATE TABLE ${fq(r)} ("id" bigserial PRIMARY KEY, "is_deleted" boolean NOT NULL DEFAULT false, "created_at" timestamptz NOT NULL DEFAULT now(), "updated_at" timestamptz NOT NULL DEFAULT now(), "created_by" bigint, "updated_by" bigint)`);
+    }
+    for (const f of r.fields) {
+      const t = sqlType(f); if (!t) continue;
+      stmts.push(`ALTER TABLE ${fq(r)} ADD COLUMN IF NOT EXISTS ${q(f.name)} ${t}`);
+      if (f.type === 'ref') {
+        const tr = reg.target(f.ref); const cn = `fk_${r.table}_${f.name}`;
+        stmts.push(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='${cn}' AND conrelid='${r.schema}.${r.table}'::regclass) THEN ALTER TABLE ${fq(r)} ADD CONSTRAINT ${q(cn)} FOREIGN KEY (${q(f.name)}) REFERENCES ${fq(tr)}("id"); END IF; END $$`);
+        stmts.push(`CREATE INDEX IF NOT EXISTS ${q(`ix_${r.table}_${f.name}`)} ON ${fq(r)} (${q(f.name)})`);
+      }
+      if (f.search && !f.secret && t === 'text') stmts.push(`CREATE INDEX IF NOT EXISTS ${q(`tg_${r.table}_${f.name}`)} ON ${fq(r)} USING gin ((${q(f.name)}::text) gin_trgm_ops)`);
+      if (f.unique || f.auto) stmts.push(`CREATE UNIQUE INDEX IF NOT EXISTS ${q(`ux_${r.table}_${f.name}`)} ON ${fq(r)} (${q(f.name)}) WHERE "is_deleted" = false AND ${q(f.name)} IS NOT NULL`);
+    }
+    stmts.push(`CREATE INDEX IF NOT EXISTS ${q(`ix_${r.table}_created`)} ON ${fq(r)} ("created_at")`);
+  }
+  return { stmts, newTables };
+}
+
+module.exports = { buildDDL, sqlType, buildUpgradeStatements };
 
 if (require.main === module && process.argv.includes('--write')) {
   const dir = path.join(__dirname, '..', '..', 'db');

@@ -14,7 +14,25 @@ add('CORS_ORIGIN unset or https only', !e.CORS_ORIGIN || e.CORS_ORIGIN.split(','
 add('MFA_REQUIRED_ROLES set (admins)', !!e.MFA_REQUIRED_ROLES, 'e.g. MFA_REQUIRED_ROLES="Super Admin,Accountant"');
 add('N8N_WEBHOOK_SECRET set if WhatsApp is used', !e.N8N_WEBHOOK_BASE || (e.N8N_WEBHOOK_SECRET || '').length >= 24, 'openssl rand -hex 24');
 add('DEMO_PASSWORD not weak default', !e.DEMO_PASSWORD || (e.DEMO_PASSWORD !== 'Demo@12345' && e.DEMO_PASSWORD.length >= 12), 'leave unset to get a random one printed at seed time');
+add('ACCESS_LOG not disabled', e.ACCESS_LOG !== 'false', 'leave ACCESS_LOG on (JSON request log with request ids)');
+add('BACKUP_PASS_FILE present (nightly backup)', require('fs').existsSync(e.BACKUP_PASS_FILE || '/etc/hms-backup.pass') || e.SKIP_BACKUP_CHECK === '1', 'create /etc/hms-backup.pass (chmod 600) and schedule deploy/backup.sh; run this check on the server');
 let bad = 0;
-for (const c of checks) { console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}${c.ok ? '' : '  -> ' + c.hint}`); if (!c.ok) bad++; }
-console.log(bad ? `\n${bad} issue(s) to fix before go-live.` : '\nAll production checks passed.');
-process.exit(bad ? 1 : 0);
+const check = (name, ok, hint) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  -> ' + hint}`); if (!ok) bad++; };
+for (const c of checks) check(c.name, c.ok, c.hint);
+
+(async () => {
+  try {
+    const db = require('../src/db'); const reg = require('../src/registry');
+    await db.assertDedicatedDb();
+    const have = new Set((await db.query(`SELECT table_schema||'.'||table_name t FROM information_schema.tables`)).rows.map((r) => r.t));
+    const missing = reg.order.filter((k) => !have.has(`${reg.resources[k].schema}.${reg.resources[k].table}`));
+    check('database reachable and up to date with this version', !missing.length, `${missing.length} table(s) missing: run  npm run db:upgrade  (it also runs at container start)`);
+    const pw = (await db.query(`SELECT count(*)::int n FROM "auth"."users" WHERE must_change_password AND active AND is_deleted=false`)).rows[0].n;
+    check('no active user still has a first-login password', pw === 0, `${pw} user(s) have not changed the initial password yet (they are forced to at first login; disable unused accounts)`);
+    const adm = (await db.query(`SELECT count(*)::int n FROM "auth"."users" u JOIN "auth"."roles" r ON r.id=u.role_id WHERE r.name='Super Admin' AND u.active AND u.is_deleted=false AND u.mfa_enabled`)).rows[0].n;
+    check('at least one Super Admin has two-factor on', adm > 0, 'enable two-factor on My account for the administrator');
+    await db.pool.end();
+  } catch (err) { check('database check', false, err.message); }
+  console.log(bad ? `\n${bad} issue(s) to fix before go-live.` : '\nAll production checks passed.');
+  process.exit(bad ? 1 : 0);
+})();

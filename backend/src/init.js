@@ -22,5 +22,8 @@ const run = (f) => execFileSync(process.execPath, [path.join(__dirname, f)], { s
     run('seed.js');
     if (process.env.CATALOG !== 'false') run('seed_catalog.js');
     if (process.env.DEMO_DATA !== 'false') run('seed_demo.js');
-  } else console.log('Database already initialised.');
+  } else {
+    console.log('Database already initialised: checking for schema upgrades...');
+    run('upgrade.js');
+  }
 })().catch((e) => { console.error(e); process.exit(1); });

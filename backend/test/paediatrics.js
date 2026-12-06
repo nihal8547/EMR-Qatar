@@ -9,7 +9,7 @@ ck('vaccination record loads',v.s===200&&v.d.rows.length>10,v);
 ck('summary has given/overdue',v.d.summary.given>=8&&v.d.summary.overdue>=1,v.d.summary);
 ck('due list returns children',(await call(adm,'GET','/vaccination-due')).d.rows?.length>0);
 const vac=(await call(adm,'GET','/r/vaccines?limit=200')).d.rows;const bcg=vac.find(x=>x.code==='BCG');
-const dup=await call(adm,'POST','/r/immunizations',{patient_id:kid.id,vaccine_id:bcg.id,dose_no:1,status:'Given',given_on:'2026-04-26',source:'This centre'});
+const dup=await call(adm,'POST','/r/immunizations',{patient_id:kid.id,vaccine_id:bcg.id,dose_no:1,status:'Given',given_on:new Date().toISOString().slice(0,10),source:'This centre'});
 ck('duplicate Given dose rejected 409',dup.s===409,dup);
 ck('dose before DOB rejected',(await call(adm,'POST','/r/immunizations',{patient_id:kid.id,vaccine_id:bcg.id,dose_no:9,status:'Given',given_on:'2000-01-01',source:'Outside'})).s===400);
 ck('future date rejected',(await call(adm,'POST','/r/immunizations',{patient_id:kid.id,vaccine_id:bcg.id,dose_no:9,status:'Given',given_on:'2099-01-01',source:'Outside'})).s===400);

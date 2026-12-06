@@ -6,6 +6,7 @@
   "scripts": {
     "db:build": "node src/ddl.js --write",
     "db:migrate": "node src/migrate.js",
+    "db:upgrade": "node src/upgrade.js",
     "db:seed": "node src/seed.js",
     "db:catalog": "node src/seed_catalog.js",
     "db:demo": "node src/seed_demo.js",
