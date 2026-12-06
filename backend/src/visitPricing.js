@@ -66,16 +66,16 @@ async function estimate(client, user, { doctor, visit_type, payer_type, policy, 
   const doctorFeeUsed = dUnit !== undefined;
   if (doctorFeeUsed) { price = dUnit; cash = dUnit; }
   let plan = null;
-  if (payer_type === 'Insurance' && policy && policy.plan_id) plan = (await client.query(`SELECT * FROM "insurance"."plans" WHERE id=$1`, [policy.plan_id])).rows[0] || null;
+  if (payer_type === 'Insurance' && policy && policy.plan_id) plan = await billing.loadPlan(client, policy.plan_id);
   const pct = pctOf(discount, price);
-  const split = billing.computeSplit({ charges: [{ amount: price, covered: service.covered }], payer_type, plan, discountPct: pct });
+  const split = billing.computeSplit({ charges: [{ amount: price, covered: service.covered, category: service.category }], payer_type, plan, discountPct: pct });
   if (payer_type === 'Insurance' && !service.covered) warnings.push('This consultation is not covered by insurance; the patient pays in full.');
   if (service.needs_preauth && payer_type === 'Insurance') warnings.push('Needs pre-authorisation from the insurer.');
   return {
     service: { id: service.id, code: service.code, name: service.name }, cash_price: cash, price: round2(price),
     price_basis: doctorFeeUsed ? "Doctor's fee" : round2(price) === round2(cash) ? 'Standard price' : (payer_type === 'Corporate' ? 'Corporate price list' : 'Insurer price list'),
     covered: service.covered, needs_preauth: service.needs_preauth,
-    plan: plan ? { name: plan.name, copay_pct: Number(plan.copay_pct), copay_max: Number(plan.copay_max || 0), annual_limit: plan.annual_limit == null ? null : Number(plan.annual_limit) } : null,
+    plan: plan ? { name: plan.name, copay_pct: Number(plan.copay_pct), copay_max: Number(plan.copay_max || 0), deductible: Number(plan.deductible || 0), annual_limit: plan.annual_limit == null ? null : Number(plan.annual_limit) } : null,
     discount: discount ? { ...discount, pct, authority: authority(user, pct) } : null,
     gross: split.gross, discount_amount: split.discount, net: split.net, patient_share: split.patient_share, payer_share: split.payer_share, warnings,
   };

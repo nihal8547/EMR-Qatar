@@ -423,6 +423,13 @@ async function scrubClaim(client, claim) {
       if (Number(used) + Number(claim.amount) > Number(policy.annual_limit)) errors.push(`Annual limit ${Number(policy.annual_limit).toFixed(2)} would be exceeded (already claimed ${Number(used).toFixed(2)})`);
     }
   }
+  if (visit && claim.payer_id) {
+    const fd = (await client.query(`SELECT filing_days FROM "insurance"."payers" WHERE id=$1`, [claim.payer_id])).rows[0];
+    if (fd && fd.filing_days > 0 && visit.visit_date) {
+      const limit = new Date(visit.visit_date); limit.setUTCDate(limit.getUTCDate() + Number(fd.filing_days));
+      if (new Date() > limit) errors.push(`Past the payer's filing deadline (${fd.filing_days} days from the visit, ${limit.toISOString().slice(0, 10)}). Ask the payer for an exception before submitting.`);
+    }
+  }
   if (visit && visit.eligibility_status !== 'Eligible' && visit.visit_type !== 'Emergency') errors.push('Eligibility was not confirmed for this visit');
   const dx = (await client.query(`SELECT count(*)::int n FROM "clinical"."diagnoses" WHERE visit_id=$1 AND is_deleted=false`, [claim.visit_id])).rows[0].n;
   if (!dx) errors.push('No diagnosis recorded for the visit (diagnosis code is mandatory on claims)');

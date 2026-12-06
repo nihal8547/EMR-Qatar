@@ -223,7 +223,8 @@ module.exports = (R) => {
     'contact_person:text',
     'phone:phone::list',
     'email:email::list',
-    'credit_days:int:Credit days:list,def=60',
+    'credit_days:int:Credit days (payer pays within):list,def=60',
+    'filing_days:int:Claim filing deadline (days from visit):list,def=60',
     'claim_format:select=FHIR/Portal/File upload/Manual:Claim format:list,def=Manual',
     'active:bool:Active:list,def=true',
   ], { schema: 'insurance' });
@@ -233,10 +234,21 @@ module.exports = (R) => {
     'name:text:Plan name:req,list,search',
     'copay_pct:decimal:Patient co-pay %:list,def=20',
     'copay_max:money:Co-pay cap per visit (0 = none):list,def=0',
+    'deductible:money:Deductible per visit (patient pays first):list,def=0',
     'annual_limit:money:Annual limit:list',
     'network:text:Network / tier:list',
     'active:bool:Active:list,def=true',
-  ], { schema: 'insurance', disp: ['name'] });
+  ], { schema: 'insurance', disp: ['name'], children: [['plan_rules', 'plan_id', 'Benefit rules by category']],
+    help: 'Default co-pay % applies to every covered service. Add benefit rules to cover or exclude a category (e.g. Dental not covered), or give it its own co-pay % or a fixed co-pay (e.g. QAR 50 per consultation).' });
+
+  R('plan_rules', 'insurance', 'Plan Benefit Rules', [
+    'plan_id:ref=plans:Plan:req,list',
+    'category:select=Consultation/Lab/Radiology/Procedure/Dental/Pharmacy/Package/Other:Service category:req,list',
+    'covered:bool:Covered:list,def=true',
+    'copay_pct:decimal:Co-pay % (blank = plan default):list',
+    'copay_fixed:money:Fixed co-pay per bill (QAR):list,def=0',
+    'notes:text',
+  ], { schema: 'insurance', menu: false, disp: ['category'], hooks: { before: 'planRuleBefore' } });
 
   R('policy_members', 'insurance', 'Patient Policies', [
     'patient_id:ref=patients:Patient:req,list',

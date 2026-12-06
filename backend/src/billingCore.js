@@ -16,22 +16,44 @@ function computeSplit({ charges, payer_type, plan, discountPct = 0 }) {
   const discount = round2((gross * discountPct) / 100);
   const net = round2(gross - discount);
   const k = gross > 0 ? net / gross : 1;
-  let coveredNet = 0;
+  const rules = {};
+  for (const r of (plan && plan.rules) || []) rules[r.category] = r;
+  const cov = {};            // covered net by category
   let uncoveredNet = 0;
   for (const c of charges) {
     const n = Number(c.amount) * k;
-    if (c.covered) coveredNet += n; else uncoveredNet += n;
+    const rule = rules[c.category];
+    const covered = rule ? rule.covered !== false : !!c.covered;
+    if (covered) cov[c.category || ''] = (cov[c.category || ''] || 0) + n; else uncoveredNet += n;
   }
+  const coveredNet = Object.values(cov).reduce((a, b) => a + b, 0);
   let patient = net;
   if (payer_type === 'Insurance') {
-    let copay = (coveredNet * Number(plan ? plan.copay_pct : 20)) / 100;
-    if (plan && Number(plan.copay_max) > 0) copay = Math.min(copay, Number(plan.copay_max));
-    patient = round2(uncoveredNet + copay);
+    const ded = Math.min(Number(plan && plan.deductible) || 0, coveredNet);
+    const f = coveredNet > 0 ? (coveredNet - ded) / coveredNet : 0;
+    let pctCopay = 0; let fixed = 0;
+    for (const [cat, amt] of Object.entries(cov)) {
+      const after = amt * f; const rule = rules[cat];
+      const pct = rule && rule.copay_pct !== null && rule.copay_pct !== undefined && rule.copay_pct !== '' ? Number(rule.copay_pct) : Number(plan ? plan.copay_pct : 20);
+      pctCopay += (after * pct) / 100;
+      if (rule && Number(rule.copay_fixed) > 0) fixed += Math.min(Number(rule.copay_fixed), after);
+    }
+    if (plan && Number(plan.copay_max) > 0) pctCopay = Math.min(pctCopay, Number(plan.copay_max));
+    patient = round2(uncoveredNet + ded + pctCopay + fixed);
   } else if (payer_type === 'Corporate') {
     patient = round2(uncoveredNet);
   }
   patient = Math.min(patient, net);
   return { gross, discount, net, patient_share: patient, payer_share: round2(net - patient) };
+}
+
+/** A plan with its category benefit rules. */
+async function loadPlan(client, planId) {
+  if (!planId) return null;
+  const plan = (await client.query(`SELECT * FROM "insurance"."plans" WHERE id=$1`, [planId])).rows[0];
+  if (!plan) return null;
+  plan.rules = (await client.query(`SELECT category, covered, copay_pct, copay_fixed FROM "insurance"."plan_rules" WHERE plan_id=$1 AND is_deleted=false`, [planId])).rows;
+  return plan;
 }
 
 /** A visit in Billing is completed once every charge is invoiced and every invoice is settled. */
@@ -84,7 +106,7 @@ async function createOrRefreshInvoice(client, user, visitId, opts = {}) {
     `SELECT * FROM "billing"."invoices" WHERE visit_id=$1 AND status <> 'Cancelled' AND is_deleted=false ORDER BY id DESC LIMIT 1`, [visitId])).rows[0];
 
   const charges = (await client.query(
-    `SELECT c.id, c.amount, s.covered FROM "billing"."charges" c JOIN "billing"."services" s ON s.id=c.service_id
+    `SELECT c.id, c.amount, s.covered, s.category FROM "billing"."charges" c JOIN "billing"."services" s ON s.id=c.service_id
       WHERE c.visit_id=$1 AND c.is_deleted=false AND c.status <> 'Cancelled'
         AND ((c.status='Pending' AND ($3::bigint[] IS NULL OR c.id = ANY($3::bigint[]))) OR ($2::bigint IS NOT NULL AND c.invoice_id=$2))`,
     [visitId, existing ? existing.id : null, Array.isArray(opts.only_charge_ids) ? opts.only_charge_ids : null])).rows;
@@ -112,7 +134,7 @@ async function createOrRefreshInvoice(client, user, visitId, opts = {}) {
   let plan = null;
   if (visit.payer_type === 'Insurance') {
     if (!visit.policy_id) throw bad('Insurance visit has no policy selected');
-    if (visit.policy_plan_id) plan = (await client.query(`SELECT * FROM "insurance"."plans" WHERE id=$1`, [visit.policy_plan_id])).rows[0];
+    if (visit.policy_plan_id) plan = await loadPlan(client, visit.policy_plan_id);
   }
   if (visit.payer_type === 'Corporate' && !visit.corporate_id) throw bad('Corporate visit has no company selected');
 
@@ -157,10 +179,10 @@ async function reprice(client, invoiceId, { discountPct }) {
   const inv = (await client.query(`SELECT * FROM "billing"."invoices" WHERE id=$1`, [invoiceId])).rows[0];
   const visit = await getVisit(client, inv.visit_id);
   const charges = (await client.query(
-    `SELECT c.amount, s.covered FROM "billing"."charges" c JOIN "billing"."services" s ON s.id=c.service_id
+    `SELECT c.amount, s.covered, s.category FROM "billing"."charges" c JOIN "billing"."services" s ON s.id=c.service_id
       WHERE c.invoice_id=$1 AND c.is_deleted=false AND c.status <> 'Cancelled'`, [invoiceId])).rows;
   let plan = null;
-  if (inv.payer_type === 'Insurance' && visit.policy_plan_id) plan = (await client.query(`SELECT * FROM "insurance"."plans" WHERE id=$1`, [visit.policy_plan_id])).rows[0];
+  if (inv.payer_type === 'Insurance' && visit.policy_plan_id) plan = await loadPlan(client, visit.policy_plan_id);
   const split = computeSplit({ charges, payer_type: inv.payer_type, plan, discountPct });
   await client.query(
     `UPDATE "billing"."invoices" SET gross=$1, discount=$2, net=$3, patient_share=$4, payer_share=$5, updated_at=now() WHERE id=$6`,
@@ -210,4 +232,4 @@ async function payInvoice(client, user, invoiceId, { amount, method, reference }
   return { payment_id: pid, receipt_no: receipt, ...state };
 }
 
-module.exports = { assertDayOpen, settleVisit, computeSplit, refreshInvoice, createOrRefreshInvoice, reprice, payInvoice, corporateOutstanding };
+module.exports = { assertDayOpen, settleVisit, computeSplit, loadPlan, refreshInvoice, createOrRefreshInvoice, reprice, payInvoice, corporateOutstanding };

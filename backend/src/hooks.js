@@ -206,6 +206,15 @@ const H = {
     ctx.data.amount = round2(qty * unit);
   },
 
+  async planRuleBefore(ctx) {
+    const m = { ...(ctx.existing || {}), ...ctx.data };
+    if (m.copay_pct !== null && m.copay_pct !== undefined && m.copay_pct !== '' && !(Number(m.copay_pct) >= 0 && Number(m.copay_pct) <= 100)) throw bad('Co-pay % must be between 0 and 100');
+    if (m.copay_fixed !== null && m.copay_fixed !== undefined && m.copay_fixed !== '' && Number(m.copay_fixed) < 0) throw bad('Fixed co-pay cannot be negative');
+    if (m.covered === false && (Number(m.copay_fixed) > 0)) throw bad('A category that is not covered has no co-pay (the patient pays everything)');
+    const dup = (await ctx.client.query(`SELECT id FROM "insurance"."plan_rules" WHERE plan_id=$1 AND category=$2 AND is_deleted=false AND id <> COALESCE($3,0)`, [m.plan_id, m.category, ctx.existing ? ctx.existing.id : null])).rows[0];
+    if (dup) throw conflict(`This plan already has a rule for ${m.category}. Edit that one.`);
+  },
+
   async offerBefore(ctx) {
     const m = { ...(ctx.existing || {}), ...ctx.data };
     const v = Number(m.value);

@@ -6,6 +6,10 @@ One registry file set (`backend/src/registry/`) drives the tables, the REST API,
 ## Sample data
 `npm run db:reset` loads masters, roles and a few demo patients (this is the state the automated tests expect). `npm run db:reset:demo` (or `npm run db:demo` on top of it) also loads a full working set: about 14 patients with visits, vitals, lab results, imaging reports, prescriptions, dispensing (including a controlled drug with witness), invoices, payments, a submitted claim, dental charts, and at least 3 rows on every page. It is created through the real API, so every record follows the business rules. Docker first start loads it automatically; set `DEMO_DATA=false` to skip.
 
+## Insurance
+
+See INSURANCE.md for how insurance works in real life and how each step is handled here (plans, benefit rules by category, deductible, pre-auth, claims, filing deadlines, remittance, Insurance Overview).
+
 ## Doctor consultation fees
 **Billing → Doctor Consultation Fees**: set a fee per doctor, for all visit types ("Any") or for one type (OPD, Follow-up, Tele, Emergency), with optional validity dates. It is used at check-in, in the price preview, and when the doctor of a visit is changed. Without a row the department fee in Service Master applies; an insurer / corporate price list that sets its own consultation price still wins. Hospital Manager and Super Admin can edit; reception and cashier can view. Test: `node test/doctor_fees.js` on `db:reset:demo`.
 

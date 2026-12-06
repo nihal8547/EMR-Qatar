@@ -43,6 +43,7 @@ const CUSTOM_PAGES = [
   { module: 'billing', label: 'Day Close', to: '/day-close', perm: 'billing.day_close' },
   { module: 'front', label: 'Day Close (End of Day)', to: '/day-close', perm: 'billing.day_close' },
   { module: 'billing', label: 'Cashier Desk', to: '/cashier', perm: 'billing.cashier' },
+  { module: 'insurance', label: 'Insurance Overview (What to chase)', to: '/insurance', perm: 'claims.work' },
   { module: 'insurance', label: 'Claims Workbench', to: '/claims-workbench', perm: 'claims.work' },
   { module: 'reports', label: 'All Reports', to: '/reports', perm: 'reports.view' },
   { module: 'admin', label: 'WhatsApp Connect', to: '/whatsapp', perm: 'whatsapp.manage' },

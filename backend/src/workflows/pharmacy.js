@@ -63,10 +63,10 @@ async function estimateFor(client, rx, lines, ctx) {
     if (pi) gross += Number(pi.price) * Number(line.qty || 0);
   }
   const v = ctx.visit;
-  const plan = v.payer_type === 'Insurance' && v.plan_id ? { copay_pct: v.copay_pct, copay_max: v.copay_max } : null;
+  const plan = v.payer_type === 'Insurance' && v.plan_id ? await billing.loadPlan(client, v.plan_id) : null;
   const inv = (await client.query(`SELECT discount, gross FROM "billing"."invoices" WHERE visit_id=$1 AND status <> 'Cancelled' AND is_deleted=false ORDER BY id DESC LIMIT 1`, [rx.visit_id])).rows[0];
   const pct = inv && Number(inv.gross) > 0 ? (Number(inv.discount) / Number(inv.gross)) * 100 : 0;
-  const split = billing.computeSplit({ charges: [{ amount: round2(gross), covered: ctx.covered }], payer_type: v.payer_type, plan, discountPct: pct });
+  const split = billing.computeSplit({ charges: [{ amount: round2(gross), covered: ctx.covered, category: 'Pharmacy' }], payer_type: v.payer_type, plan, discountPct: pct });
   return split;
 }
 
